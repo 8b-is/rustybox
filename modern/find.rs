@@ -5,108 +5,127 @@
 //! -print0 -delete -exec ... {} ;` and `-exec ... {} +`. Predicates are ANDed
 //! (implicit `-a`); `-o` / grouping are not supported (rare in practice).
 
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::process::Command;
+use std::time::SystemTime;
 
 use globset::GlobBuilder;
 use walkdir::WalkDir;
-use std::os::unix::fs::MetadataExt;
-use std::time::SystemTime;
+
+const OUT_BUF_CAP: usize = 64 * 1024;
+
+/// Direct fd-1 writer bypassing `StdoutLock`'s `LineWriter` so `-print` emits
+/// full 64 KiB batches instead of one `write(1)` syscall per matched path.
+struct RawStdout;
+
+impl Write for RawStdout {
+  #[inline]
+  fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+    loop {
+      let n = unsafe { libc::write(libc::STDOUT_FILENO, buf.as_ptr().cast(), buf.len()) };
+      if n >= 0 {
+        return Ok(n as usize);
+      }
+      let err = io::Error::last_os_error();
+      if err.kind() == io::ErrorKind::Interrupted {
+        continue;
+      }
+      return Err(err);
+    }
+  }
+
+  #[inline]
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}
 
 fn parse_num_cmp(s: &str) -> Option<(i64, char)> {
-    if let Some(rest) = s.strip_prefix('+') {
-        rest.parse().ok().map(|n| (n, '+'))
-    } else if let Some(rest) = s.strip_prefix('-') {
-        rest.parse().ok().map(|n| (n, '-'))
-    } else {
-        s.parse().ok().map(|n| (n, '='))
-    }
+  if let Some(rest) = s.strip_prefix('+') {
+    rest.parse().ok().map(|n| (n, '+'))
+  } else if let Some(rest) = s.strip_prefix('-') {
+    rest.parse().ok().map(|n| (n, '-'))
+  } else {
+    s.parse().ok().map(|n| (n, '='))
+  }
 }
 
 fn parse_size(s: &str) -> Option<(u64, char)> {
-    let cmp = if s.starts_with('+') {
-        '+'
-    } else if s.starts_with('-') {
-        '-'
-    } else {
-        '='
-    };
-    let s = s.trim_start_matches(|c| c == '+' || c == '-');
+  let (cmp, rest) = if let Some(r) = s.strip_prefix('+') {
+    ('+', r)
+  } else if let Some(r) = s.strip_prefix('-') {
+    ('-', r)
+  } else {
+    ('=', s)
+  };
 
-    let mut num_str = String::new();
-    let mut suffix = 'c'; // default for some is 'b' but find uses 'b' for 512, 'c' for 1
-    for c in s.chars() {
-        if c.is_ascii_digit() {
-            num_str.push(c);
-        } else {
-            suffix = c;
-            break;
-        }
+  let digit_end = rest
+    .bytes()
+    .position(|b| !b.is_ascii_digit())
+    .unwrap_or(rest.len());
+  if digit_end == 0 {
+    return None;
+  }
+  let n: u64 = rest[..digit_end].parse().ok()?;
+  let mult = if digit_end == rest.len() {
+    // POSIX / BusyBox default without suffix is 512-byte blocks.
+    512
+  } else {
+    match rest[digit_end..].chars().next()? {
+      'c' => 1,
+      'b' | 'w' => 512,
+      'k' => 1024,
+      'M' => 1024 * 1024,
+      'G' => 1024 * 1024 * 1024,
+      _ => return None,
     }
-    if num_str.is_empty() {
-        // default 512-byte blocks in POSIX find if no suffix, wait let's just parse the digits.
-        return None;
-    }
-    let n: u64 = num_str.parse().ok()?;
-    let mult = match suffix {
-        'c' => 1,
-        'b' | 'w' => 512, // w is 2, b is 512. Wait, if suffix wasn't provided, standard says 512-byte blocks!
-        'k' => 1024,
-        'M' => 1024 * 1024,
-        'G' => 1024 * 1024 * 1024,
-        _ => return None,
-    };
-    // Busybox standard default without suffix is 512 byte blocks.
-    let mult = if s.chars().all(|c| c.is_ascii_digit()) {
-        512
-    } else {
-        mult
-    };
-    Some((n * mult, cmp))
+  };
+  Some((n * mult, cmp))
 }
 
 fn parse_uid(s: &str) -> Option<u32> {
-    if let Ok(uid) = s.parse::<u32>() {
-        return Some(uid);
+  if let Ok(uid) = s.parse::<u32>() {
+    return Some(uid);
+  }
+  use std::ffi::CString;
+  let cstr = CString::new(s).ok()?;
+  unsafe {
+    let pw = libc::getpwnam(cstr.as_ptr());
+    if !pw.is_null() {
+      return Some((*pw).pw_uid);
     }
-    use std::ffi::CString;
-    let cstr = CString::new(s).ok()?;
-    unsafe {
-        let pw = libc::getpwnam(cstr.as_ptr());
-        if !pw.is_null() {
-            return Some((*pw).pw_uid);
-        }
-    }
-    None
+  }
+  None
 }
 
 fn parse_gid(s: &str) -> Option<u32> {
-    if let Ok(gid) = s.parse::<u32>() {
-        return Some(gid);
+  if let Ok(gid) = s.parse::<u32>() {
+    return Some(gid);
+  }
+  use std::ffi::CString;
+  let cstr = CString::new(s).ok()?;
+  unsafe {
+    let gr = libc::getgrnam(cstr.as_ptr());
+    if !gr.is_null() {
+      return Some((*gr).gr_gid);
     }
-    use std::ffi::CString;
-    let cstr = CString::new(s).ok()?;
-    unsafe {
-        let gr = libc::getgrnam(cstr.as_ptr());
-        if !gr.is_null() {
-            return Some((*gr).gr_gid);
-        }
-    }
-    None
+  }
+  None
 }
 
 fn parse_perm(s: &str) -> Option<(u32, char)> {
-    let cmp = if s.starts_with('-') {
-        '-'
-    } else if s.starts_with('/') {
-        '/'
-    } else if s.starts_with('+') {
-        '+' 
-    } else {
-        '='
-    };
-    let s = s.trim_start_matches(|c| c == '-' || c == '/' || c == '+');
-    u32::from_str_radix(s, 8).ok().map(|n| (n, cmp))
+  let (cmp, rest) = if let Some(r) = s.strip_prefix('-') {
+    ('-', r)
+  } else if let Some(r) = s.strip_prefix('/') {
+    ('/', r)
+  } else if let Some(r) = s.strip_prefix('+') {
+    ('+', r)
+  } else {
+    ('=', s)
+  };
+  u32::from_str_radix(rest, 8).ok().map(|n| (n, cmp))
 }
 
 enum Pred {
@@ -128,14 +147,15 @@ enum Pred {
   Prune,
 }
 
-enum Action {
+enum Action<'a> {
   Print,
   Print0,
   Delete,
-  Exec { argv: Vec<String>, batch: bool },
+  Exec { argv: Vec<&'a str>, batch: bool },
   Quit,
 }
 
+#[allow(dead_code)]
 pub fn run_and_exit(argv: &[&str]) -> ! {
   let rc = run(argv);
   std::process::exit(rc);
@@ -146,20 +166,20 @@ pub fn run(argv: &[&str]) -> i32 {
 
   // Leading operands are starting paths (until the first token that looks like
   // an expression: starts with '-' or is '!' '(' ')').
-  let mut paths: Vec<String> = Vec::new();
+  let mut paths: Vec<&str> = Vec::new();
   while let Some(&t) = args.peek() {
     if t.starts_with('-') || t == "!" || t == "(" || t == ")" {
       break;
     }
-    paths.push(t.to_string());
+    paths.push(t);
     args.next();
   }
   if paths.is_empty() {
-    paths.push(".".to_string());
+    paths.push(".");
   }
 
   let mut preds: Vec<Pred> = Vec::new();
-  let mut actions: Vec<Action> = Vec::new();
+  let mut actions: Vec<Action<'_>> = Vec::new();
   let mut max_depth = usize::MAX;
   let mut min_depth = 0usize;
   let mut negate_next = false;
@@ -216,29 +236,29 @@ pub fn run(argv: &[&str]) -> i32 {
         Some(n) => min_depth = n,
         None => return err("-mindepth needs a number"),
       },
-      "-mtime" => match args.next().and_then(|s| parse_num_cmp(s)) {
+      "-mtime" => match args.next().and_then(parse_num_cmp) {
         Some((n, c)) => push_pred!(Pred::Mtime(n, c)),
         None => return err("-mtime needs a number"),
       },
-      "-mmin" => match args.next().and_then(|s| parse_num_cmp(s)) {
+      "-mmin" => match args.next().and_then(parse_num_cmp) {
         Some((n, c)) => push_pred!(Pred::Mmin(n, c)),
         None => return err("-mmin needs a number"),
       },
       "-newer" => match args.next() {
         Some(f) => {
-            if let Ok(meta) = std::fs::metadata(f) {
-                if let Ok(mtime) = meta.modified() {
-                    push_pred!(Pred::Newer(mtime))
-                } else {
-                    return err(&format!("{f} mtime read failed"));
-                }
+          if let Ok(meta) = std::fs::metadata(f) {
+            if let Ok(mtime) = meta.modified() {
+              push_pred!(Pred::Newer(mtime))
             } else {
-                return err(&format!("{f} not found"));
+              return err(&format!("{f} mtime read failed"));
             }
-        },
+          } else {
+            return err(&format!("{f} not found"));
+          }
+        }
         None => return err("-newer needs a file"),
       },
-      "-size" => match args.next().and_then(|s| parse_size(s)) {
+      "-size" => match args.next().and_then(parse_size) {
         Some((n, c)) => push_pred!(Pred::Size(n, c)),
         None => return err("-size needs a number"),
       },
@@ -246,20 +266,20 @@ pub fn run(argv: &[&str]) -> i32 {
         Some(n) => push_pred!(Pred::Inum(n)),
         None => return err("-inum needs a number"),
       },
-      "-links" => match args.next().and_then(|s| parse_num_cmp(s)) {
+      "-links" => match args.next().and_then(parse_num_cmp) {
         Some((n, c)) => push_pred!(Pred::Links(n as u64, c)),
         None => return err("-links needs a number"),
       },
-      "-perm" => match args.next().and_then(|s| parse_perm(s)) {
+      "-perm" => match args.next().and_then(parse_perm) {
         Some((n, c)) => push_pred!(Pred::Perm(n, c)),
         None => return err("-perm needs an octal mode"),
       },
       "-executable" => push_pred!(Pred::Executable),
-      "-user" => match args.next().and_then(|s| parse_uid(s)) {
+      "-user" => match args.next().and_then(parse_uid) {
         Some(u) => push_pred!(Pred::User(u)),
         None => return err("-user needs a valid username or uid"),
       },
-      "-group" => match args.next().and_then(|s| parse_gid(s)) {
+      "-group" => match args.next().and_then(parse_gid) {
         Some(g) => push_pred!(Pred::Group(g)),
         None => return err("-group needs a valid groupname or gid"),
       },
@@ -278,7 +298,7 @@ pub fn run(argv: &[&str]) -> i32 {
               batch = true;
               break;
             }
-            Some(a) => cmd.push(a.to_string()),
+            Some(a) => cmd.push(a),
             None => return err("-exec not terminated by ; or +"),
           }
         }
@@ -292,10 +312,10 @@ pub fn run(argv: &[&str]) -> i32 {
     actions.push(Action::Print);
   }
 
-  let stdout = io::stdout();
-  let mut out = stdout.lock();
+  let mut out = BufWriter::with_capacity(OUT_BUF_CAP, RawStdout);
   let mut rc = 0;
-  let mut batch_paths: Vec<String> = Vec::new();
+  let mut batch_paths: Vec<std::ffi::OsString> = Vec::new();
+  let now = SystemTime::now();
 
   'outer: for start in &paths {
     let mut walker = WalkDir::new(start)
@@ -311,36 +331,47 @@ pub fn run(argv: &[&str]) -> i32 {
           continue;
         }
       };
-      if !preds.iter().all(|p| eval(p, &entry, &mut walker)) {
+      // Cache `lstat` metadata per entry so multiple metadata predicates do at
+      // most one stat syscall.
+      let mut meta_cache: Option<Option<std::fs::Metadata>> = None;
+      if !preds
+        .iter()
+        .all(|p| eval(p, &entry, &mut walker, &mut meta_cache, now))
+      {
         continue;
       }
-      let path = entry.path().to_string_lossy();
+      let p = entry.path();
+      let raw_bytes = p.as_os_str().as_bytes();
       for act in &actions {
         match act {
           Action::Quit => break 'outer,
           Action::Print => {
-            let _ = writeln!(out, "{path}");
+            let _ = out.write_all(raw_bytes);
+            let _ = out.write_all(b"\n");
           }
           Action::Print0 => {
-            let _ = out.write_all(path.as_bytes());
-            let _ = out.write_all(&[0]);
+            let _ = out.write_all(raw_bytes);
+            let _ = out.write_all(b"\0");
           }
           Action::Delete => {
             let r = if entry.file_type().is_dir() {
-              std::fs::remove_dir(entry.path())
+              std::fs::remove_dir(p)
             } else {
-              std::fs::remove_file(entry.path())
+              std::fs::remove_file(p)
             };
             if let Err(e) = r {
-              eprintln!("find: cannot delete '{path}': {e}");
+              eprintln!("find: cannot delete '{}': {e}", p.display());
               rc = 1;
             }
           }
           Action::Exec { argv, batch } => {
             if *batch {
-              batch_paths.push(path.to_string());
-            } else if !run_exec(argv, &[path.to_string()]) {
-              rc = 1;
+              batch_paths.push(p.as_os_str().to_os_string());
+            } else {
+              let _ = out.flush();
+              if !run_exec_single(argv, p.as_os_str()) {
+                rc = 1;
+              }
             }
           }
         }
@@ -348,11 +379,13 @@ pub fn run(argv: &[&str]) -> i32 {
     }
   }
 
+  let _ = out.flush();
+
   // Deferred `-exec ... +` batch.
   if !batch_paths.is_empty() {
     for act in &actions {
       if let Action::Exec { argv, batch: true } = act {
-        if !run_exec(argv, &batch_paths) {
+        if !run_exec_batch(argv, &batch_paths) {
           rc = 1;
         }
       }
@@ -362,14 +395,24 @@ pub fn run(argv: &[&str]) -> i32 {
   rc
 }
 
-fn eval(p: &Pred, e: &walkdir::DirEntry, walker: &mut walkdir::IntoIter) -> bool {
+#[inline]
+fn cached_meta<'a>(
+  e: &walkdir::DirEntry,
+  cache: &'a mut Option<Option<std::fs::Metadata>>,
+) -> Option<&'a std::fs::Metadata> {
+  cache.get_or_insert_with(|| e.metadata().ok()).as_ref()
+}
+
+fn eval(
+  p: &Pred,
+  e: &walkdir::DirEntry,
+  walker: &mut walkdir::IntoIter,
+  meta_cache: &mut Option<Option<std::fs::Metadata>>,
+  now: SystemTime,
+) -> bool {
   match p {
-    Pred::Not(inner) => !eval(inner, e, walker),
-    Pred::Name(m) => e
-      .file_name()
-      .to_str()
-      .map(|n| m.is_match(n))
-      .unwrap_or(false),
+    Pred::Not(inner) => !eval(inner, e, walker, meta_cache, now),
+    Pred::Name(m) => m.is_match(std::path::Path::new(e.file_name())),
     Pred::Path(m) => m.is_match(e.path()),
     Pred::Type(t) => {
       let ft = e.file_type();
@@ -383,7 +426,7 @@ fn eval(p: &Pred, e: &walkdir::DirEntry, walker: &mut walkdir::IntoIter) -> bool
     Pred::Empty => {
       let ft = e.file_type();
       if ft.is_file() {
-        e.metadata().map(|m| m.len() == 0).unwrap_or(false)
+        cached_meta(e, meta_cache).map(|m| m.len() == 0).unwrap_or(false)
       } else if ft.is_dir() {
         std::fs::read_dir(e.path())
           .map(|mut d| d.next().is_none())
@@ -396,107 +439,130 @@ fn eval(p: &Pred, e: &walkdir::DirEntry, walker: &mut walkdir::IntoIter) -> bool
       walker.skip_current_dir();
       true
     }
-    Pred::Mtime(n, c) => {
-      if let Ok(meta) = e.metadata() {
-        if let Ok(mtime) = meta.modified() {
-          if let Ok(elapsed) = mtime.elapsed() {
-            let days = (elapsed.as_secs() / 86400) as i64;
-            match c {
-              '+' => days > *n,
-              '-' => days < *n,
-              _ => days == *n,
-            }
-          } else { false }
-        } else { false }
-      } else { false }
-    }
-    Pred::Mmin(n, c) => {
-      if let Ok(meta) = e.metadata() {
-        if let Ok(mtime) = meta.modified() {
-          if let Ok(elapsed) = mtime.elapsed() {
-            let mins = (elapsed.as_secs() / 60) as i64;
-            match c {
-              '+' => mins > *n,
-              '-' => mins < *n,
-              _ => mins == *n,
-            }
-          } else { false }
-        } else { false }
-      } else { false }
-    }
-    Pred::Newer(time) => {
-      e.metadata().ok().and_then(|m| m.modified().ok()).map(|m| m > *time).unwrap_or(false)
-    }
-    Pred::Size(n, c) => {
-      e.metadata().map(|m| {
+    Pred::Mtime(n, c) => cached_meta(e, meta_cache)
+      .and_then(|m| m.modified().ok())
+      .and_then(|mt| now.duration_since(mt).ok())
+      .map(|elapsed| {
+        let days = (elapsed.as_secs() / 86400) as i64;
+        match c {
+          '+' => days > *n,
+          '-' => days < *n,
+          _ => days == *n,
+        }
+      })
+      .unwrap_or(false),
+    Pred::Mmin(n, c) => cached_meta(e, meta_cache)
+      .and_then(|m| m.modified().ok())
+      .and_then(|mt| now.duration_since(mt).ok())
+      .map(|elapsed| {
+        let mins = (elapsed.as_secs() / 60) as i64;
+        match c {
+          '+' => mins > *n,
+          '-' => mins < *n,
+          _ => mins == *n,
+        }
+      })
+      .unwrap_or(false),
+    Pred::Newer(time) => cached_meta(e, meta_cache)
+      .and_then(|m| m.modified().ok())
+      .map(|m| m > *time)
+      .unwrap_or(false),
+    Pred::Size(n, c) => cached_meta(e, meta_cache)
+      .map(|m| {
         let size = m.len();
         match c {
           '+' => size > *n,
           '-' => size < *n,
           _ => size == *n,
         }
-      }).unwrap_or(false)
-    }
-    Pred::Inum(n) => {
-      e.metadata().map(|m| m.ino() == *n).unwrap_or(false)
-    }
-    Pred::Links(n, c) => {
-      e.metadata().map(|m| {
+      })
+      .unwrap_or(false),
+    Pred::Inum(n) => cached_meta(e, meta_cache)
+      .map(|m| m.ino() == *n)
+      .unwrap_or(false),
+    Pred::Links(n, c) => cached_meta(e, meta_cache)
+      .map(|m| {
         let links = m.nlink();
         match c {
           '+' => links > *n,
           '-' => links < *n,
           _ => links == *n,
         }
-      }).unwrap_or(false)
-    }
-    Pred::Perm(n, c) => {
-      e.metadata().map(|m| {
+      })
+      .unwrap_or(false),
+    Pred::Perm(n, c) => cached_meta(e, meta_cache)
+      .map(|m| {
         let mode = m.mode() & 0o7777;
         match c {
           '-' => (mode & *n) == *n,
           '/' | '+' => (mode & *n) != 0 || *n == 0,
           _ => mode == *n,
         }
-      }).unwrap_or(false)
-    }
+      })
+      .unwrap_or(false),
     Pred::Executable => {
       use std::ffi::CString;
-      if let Some(path) = e.path().to_str() {
-        if let Ok(cpath) = CString::new(path) {
-          unsafe { libc::access(cpath.as_ptr(), libc::X_OK) == 0 }
-        } else { false }
-      } else { false }
+      if let Ok(cpath) = CString::new(e.path().as_os_str().as_bytes()) {
+        unsafe { libc::access(cpath.as_ptr(), libc::X_OK) == 0 }
+      } else {
+        false
+      }
     }
-    Pred::User(u) => {
-      e.metadata().map(|m| m.uid() == *u).unwrap_or(false)
+    Pred::User(u) => cached_meta(e, meta_cache)
+      .map(|m| m.uid() == *u)
+      .unwrap_or(false),
+    Pred::Group(g) => cached_meta(e, meta_cache)
+      .map(|m| m.gid() == *g)
+      .unwrap_or(false),
+  }
+}
+
+/// Run `-exec ... ;` without intermediate String allocations.
+fn run_exec_single(template: &[&str], path: &std::ffi::OsStr) -> bool {
+  let Some((&cmd, rest)) = template.split_first() else {
+    return false;
+  };
+  let mut c = Command::new(cmd);
+  let mut saw_brace = false;
+  for &tok in rest {
+    if tok == "{}" {
+      saw_brace = true;
+      c.arg(path);
+    } else {
+      c.arg(tok);
     }
-    Pred::Group(g) => {
-      e.metadata().map(|m| m.gid() == *g).unwrap_or(false)
+  }
+  if !saw_brace {
+    c.arg(path);
+  }
+  match c.status() {
+    Ok(s) => s.success(),
+    Err(e) => {
+      eprintln!("find: {cmd}: {e}");
+      false
     }
   }
 }
 
-/// Run `-exec` argv, substituting `{}` with each path (all paths for `+`).
-fn run_exec(template: &[String], paths: &[String]) -> bool {
-  if template.is_empty() {
+/// Run `-exec ... +` batch without cloning template/path strings.
+fn run_exec_batch(template: &[&str], paths: &[std::ffi::OsString]) -> bool {
+  let Some((&cmd, rest)) = template.split_first() else {
     return false;
-  }
-  let mut built: Vec<String> = Vec::new();
+  };
+  let mut c = Command::new(cmd);
   let mut saw_brace = false;
-  for tok in template {
+  for &tok in rest {
     if tok == "{}" {
       saw_brace = true;
-      built.extend(paths.iter().cloned());
+      c.args(paths);
     } else {
-      built.push(tok.clone());
+      c.arg(tok);
     }
   }
   if !saw_brace {
-    built.extend(paths.iter().cloned());
+    c.args(paths);
   }
-  let (cmd, rest) = built.split_first().unwrap();
-  match Command::new(cmd).args(rest).status() {
+  match c.status() {
     Ok(s) => s.success(),
     Err(e) => {
       eprintln!("find: {cmd}: {e}");

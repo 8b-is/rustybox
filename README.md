@@ -1,6 +1,7 @@
 # rustybox
 
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/8b-is)
+[![Version](https://img.shields.io/badge/version-v0.4.0-f97316)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-GPL--2.0%20%2F%20MIT%20core-blue)](LICENSE)
 [![Static](https://img.shields.io/badge/build-static%20musl%20·%20x86__64%20%2B%20aarch64-2ee6a6)](#static-dual-architecture-binaries)
 [![kernel8 Userland](https://img.shields.io/badge/Userland-kernel8-0055ff?logo=github&logoColor=white)](https://github.com/8b-is/kernel8)
@@ -20,6 +21,7 @@ RustyBox is a free-range, non-GMO fork of [BusyBox](https://busybox.net/) writte
 - **All applets compile** (`cargo build --all-features`).
 - **Fully-static musl binaries** for both **x86_64** and **aarch64** — the same source is portable across `glibc`/`musl` and both architectures.
 - **Supply-chain secured** — Release binaries are statically compiled with the fast `wild` linker, heavily compressed with UPX (to ~4.0 MB), and accompanied by cryptographically signed source code provenance archives via `cosign`.
+- **v0.4.0 performance core** — zero-allocation compile-time sorted dispatch tables (O(log N) binary search), 64 KiB raw-fd buffered I/O, `mmap` ripgrep scanning, deduplicated RustCrypto `digest 0.11` with hardware SHA-2 acceleration (**8.24x** faster `sha256sum`, **6.64x** faster `grep -n`, **2.37x** faster `gunzip -c`, **1.58x** faster `tar -cf`). See [CHANGELOG.md](CHANGELOG.md).
 - `libc` bumped from the 2019-era `0.2.65` to current.
 
 It is still "bug-for-bug compatible" with BusyBox in the sense that the internals are the transpiled C: raw pointers and `unsafe` abound. Making it idiomatic and memory-safe — applet by applet — is the ongoing work (see [MIGRATION.md](MIGRATION.md)).

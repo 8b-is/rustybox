@@ -6,6 +6,7 @@ use crate::libbb::ptr_to_globals::bb_errno;
 use libc;
 use std::ffi::CStr;
 use std::ffi::CString;
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 pub unsafe fn string_array_len(argv: *mut *mut libc::c_char) -> libc::c_uint {
@@ -47,9 +48,9 @@ fn install_links(
   };
 
   for app in applets.iter() {
-    let default_dst_str = install_loc_to_string(app.install_loc);
+    let default_dst_str = install_loc_to_str(app.install_loc);
     let dst = custom_install_dir
-      .unwrap_or_else(|| Path::new(&default_dst_str))
+      .unwrap_or_else(|| Path::new(default_dst_str))
       .join(app.name);
 
     eprintln!(
@@ -126,19 +127,21 @@ unsafe fn rustybox_main(argv: &[&str]) -> i32 {
     }
 
     if argv[1] == "--list" {
+      let stdout = io::stdout();
+      let mut out = BufWriter::with_capacity(64 * 1024, stdout.lock());
       for applet in applets.iter() {
-        println!("{}", applet.name);
+        let _ = writeln!(out, "{}", applet.name);
       }
+      let _ = out.flush();
       return 0;
     }
     if argv[1] == "--list-full" {
+      let stdout = io::stdout();
+      let mut out = BufWriter::with_capacity(64 * 1024, stdout.lock());
       for applet in applets.iter() {
-        println!(
-          "{}{}",
-          &install_loc_to_string(applet.install_loc)[1..],
-          applet.name
-        );
+        let _ = writeln!(out, "{}{}", &install_loc_to_str(applet.install_loc)[1..], applet.name);
       }
+      let _ = out.flush();
       return 0;
     }
 
@@ -178,19 +181,13 @@ unsafe fn rustybox_main(argv: &[&str]) -> i32 {
     /* "busybox <applet> arg1 arg2 ..." */
     /* We support "busybox /a/path/to/applet args..." too. Allows for
      * "#!/bin/busybox"-style wrappers */
-    applet_name = crate::libbb::get_last_path_component::bb_get_last_path_component_nostrip(
-      str_to_ptr(&argv[1]),
-    );
-    run_applet_and_exit(&ptr_to_str(applet_name), &argv[1..]);
+    let name = argv[1].rsplit('/').next().unwrap_or(argv[1]);
+    run_applet_and_exit(name, &argv[1..]);
   }
 }
 
 unsafe fn run_applet_no_and_exit(applet_no: usize, name: &str, argv: &[&str]) -> ! {
   let argc = argv.len() as i32;
-
-  /* We do not use argv[0]: do not want to repeat massaging of
-   * "-/sbin/halt" -> "halt", for example. */
-  applet_name = str_to_ptr(name);
 
   // Special case. POSIX says "test --help" should be no different from e.g.
   // "test --foo". Thus for "test", we skip --help check. "true" and "false" are
@@ -199,6 +196,7 @@ unsafe fn run_applet_no_and_exit(applet_no: usize, name: &str, argv: &[&str]) ->
   if main_name != "test" && main_name != "true" && main_name != "false" {
     if argc == 2 && argv[1] == "--help" {
       /* Make "foo --help" exit with 0: */
+      applet_name = str_to_ptr(name);
       xfunc_error_retval = 0;
       bb_show_usage();
     }
@@ -213,6 +211,9 @@ unsafe fn run_applet_no_and_exit(applet_no: usize, name: &str, argv: &[&str]) ->
     ::std::process::exit(code);
   }
 
+  /* Materialize C `applet_name` only for legacy C/SafeStyle applets. */
+  applet_name = str_to_ptr(name);
+
   match applets[applet_no].entrypoint {
     Entrypoint::CStyle(f) => {
       xfunc_error_retval = f(argc, str_vec_to_ptrs(argv)) as u8;
@@ -225,13 +226,13 @@ unsafe fn run_applet_no_and_exit(applet_no: usize, name: &str, argv: &[&str]) ->
 }
 
 unsafe fn run_applet_and_exit(name: &str, argv: &[&str]) -> ! {
-  if name == "rustybox" {
+  if name == "rustybox" || name.starts_with("rustybox-") {
     ::std::process::exit(rustybox_main(argv));
   } else {
-    /* find_applet_by_name() search is more expensive, so goes second */
+    /* O(log N) binary search over compile-time sorted static table */
     match find_applet_by_name(name) {
       None => {
-        eprintln!("{}: applet not found", ptr_to_str(applet_name));
+        eprintln!("{}: applet not found", name);
 
         /* POSIX: "If a command is not found, the exit status shall be 127" */
         ::std::process::exit(127);
@@ -252,12 +253,15 @@ pub unsafe fn main() {
   *bb_errno = 0;
 
   let argv: Vec<String> = ::std::env::args().collect();
-  applet_name =
-    crate::libbb::get_last_path_component::bb_basename(str_to_ptr(argv[0].trim_start_matches('-')));
-  run_applet_and_exit(
-    &ptr_to_str(applet_name),
-    &argv.iter().map(String::as_ref).collect::<Vec<&str>>(),
-  )
+  let prog = argv
+    .first()
+    .map(|s| {
+      let trimmed = s.trim_start_matches('-');
+      trimmed.rsplit('/').next().unwrap_or(trimmed)
+    })
+    .unwrap_or("rustybox");
+  let arg_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+  run_applet_and_exit(prog, &arg_refs)
 }
 
 unsafe fn ptr_to_str(strptr: *const libc::c_char) -> String {
@@ -284,23 +288,26 @@ fn str_vec_to_ptrs(strings: &[&str]) -> *mut *mut libc::c_char {
   nodrop.as_mut_ptr()
 }
 
+#[inline]
 unsafe fn usage(app_name: &str) -> Option<&'static str> {
-  // This isn't necessarily the fastest way to do this since it involves a
-  // linear search over usage_array but sort would require another alloc and
-  // this whole setup will hopefully change soon anyways.
-  applets.iter().find(|x| x.name == app_name).map(|x| x.usage)
+  applets
+    .binary_search_by_key(&app_name, |a| a.name)
+    .ok()
+    .map(|idx| applets[idx].usage)
 }
+
+#[inline]
 unsafe fn find_applet_by_name(name: &str) -> Option<usize> {
-  // TODO: we could do a binary search here, but we should add a test that
-  // applets is correctly sorted first.
-  applets.iter().position(|a| a.name == name)
+  applets.binary_search_by_key(&name, |a| a.name).ok()
 }
-fn install_loc_to_string(install_loc: InstallLoc) -> String {
-  String::from(match install_loc {
+
+#[inline]
+const fn install_loc_to_str(install_loc: InstallLoc) -> &'static str {
+  match install_loc {
     InstallLoc::DIR_USR_SBIN => "/usr/sbin/",
     InstallLoc::DIR_USR_BIN => "/usr/bin/",
     InstallLoc::DIR_SBIN => "/sbin/",
     InstallLoc::DIR_BIN => "/bin/",
     InstallLoc::DIR_ROOT => "/",
-  })
+  }
 }

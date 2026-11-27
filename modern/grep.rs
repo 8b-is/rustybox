@@ -5,14 +5,50 @@
 //! -h -H -s -e`, patterns from args or `-e`, files or stdin. Exit status
 //! follows grep convention: 0 = match found, 1 = no match, 2 = error.
 
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 use grep_regex::RegexMatcherBuilder;
-use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkMatch};
+use grep_searcher::{MmapChoice, Searcher, SearcherBuilder, Sink, SinkMatch};
+
+const OUT_BUF_CAP: usize = 64 * 1024;
+
+/// Direct fd-1 writer bypassing `std::io::StdoutLock`'s internal `LineWriter`,
+/// which otherwise splits every buffered flush on `\n` into one `write(1)`
+/// syscall per matching line.
+struct RawStdout;
+
+impl Write for RawStdout {
+  #[inline]
+  fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+    #[cfg(unix)]
+    {
+      loop {
+        let n = unsafe { libc::write(libc::STDOUT_FILENO, buf.as_ptr().cast(), buf.len()) };
+        if n >= 0 {
+          return Ok(n as usize);
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+          continue;
+        }
+        return Err(err);
+      }
+    }
+    #[cfg(not(unix))]
+    {
+      io::stdout().write(buf)
+    }
+  }
+
+  #[inline]
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}
 
 #[derive(Default)]
-struct Opts {
+struct Opts<'a> {
   ignore_case: bool,
   invert: bool,
   count: bool,
@@ -26,7 +62,7 @@ struct Opts {
   with_filename: bool,
   no_messages: bool,
   patterns: Vec<String>,
-  files: Vec<String>,
+  files: Vec<&'a str>,
 }
 
 pub fn run(name: &str, argv: &[&str]) -> i32 {
@@ -67,7 +103,7 @@ pub fn run(name: &str, argv: &[&str]) -> i32 {
           }
           "regexp" => {
             if let Some(p) = args.next() {
-              o.patterns.push((*p).to_string());
+              o.patterns.push(p.to_string());
               pattern_from_flag = true;
             }
           }
@@ -76,7 +112,7 @@ pub fn run(name: &str, argv: &[&str]) -> i32 {
         continue;
       }
       // bundled short flags, e.g. -in, -e PATTERN
-      let mut chars = arg[1..].chars().peekable();
+      let mut chars = arg[1..].chars();
       while let Some(c) = chars.next() {
         match c {
           'i' => o.ignore_case = true,
@@ -92,11 +128,11 @@ pub fn run(name: &str, argv: &[&str]) -> i32 {
           'H' => o.with_filename = true,
           's' => o.no_messages = true,
           'e' => {
-            let val: String = chars.collect();
-            let p = if val.is_empty() {
-              args.next().map(|s| (*s).to_string())
+            let rem = chars.as_str();
+            let p = if rem.is_empty() {
+              args.next().map(str::to_string)
             } else {
-              Some(val)
+              Some(rem.to_string())
             };
             if let Some(p) = p {
               o.patterns.push(p);
@@ -113,7 +149,7 @@ pub fn run(name: &str, argv: &[&str]) -> i32 {
     if o.patterns.is_empty() && !pattern_from_flag {
       o.patterns.push(arg.to_string());
     } else {
-      o.files.push(arg.to_string());
+      o.files.push(arg);
     }
   }
 
@@ -123,13 +159,11 @@ pub fn run(name: &str, argv: &[&str]) -> i32 {
   }
 
   let mut builder = RegexMatcherBuilder::new();
-  builder.case_insensitive(o.ignore_case).word(o.word);
-  let pats: Vec<String> = o
-    .patterns
-    .iter()
-    .map(|p| if o.fixed { regex_escape(p) } else { p.clone() })
-    .collect();
-  let matcher = match builder.build_many(&pats) {
+  builder
+    .case_insensitive(o.ignore_case)
+    .word(o.word)
+    .fixed_strings(o.fixed);
+  let matcher = match builder.build_many(&o.patterns) {
     Ok(m) => m,
     Err(e) => {
       if !o.no_messages {
@@ -139,62 +173,24 @@ pub fn run(name: &str, argv: &[&str]) -> i32 {
     }
   };
 
+  // SAFETY: `MmapChoice::auto()` follows ripgrep's standard heuristic to mmap
+  // regular files, avoiding kernel-to-user read() buffer copies on large scans.
   let mut searcher = SearcherBuilder::new()
     .line_number(o.line_number)
     .invert_match(o.invert)
+    .memory_map(unsafe { MmapChoice::auto() })
     .build();
 
-  // Collect the concrete file list (expanding directories when recursive).
-  let mut sources: Vec<Option<String>> = Vec::new(); // None = stdin
-  if o.files.is_empty() {
-    if o.recursive {
-      sources.push(Some(".".to_string()));
-    } else {
-      sources.push(None);
-    }
-  } else {
-    for f in &o.files {
-      sources.push(Some(f.clone()));
-    }
-  }
-
-  // Filename prefixing rules, POSIX-ish.
-  let mut expanded: Vec<Option<String>> = Vec::new();
-  for s in sources {
-    match s {
-      None => expanded.push(None),
-      Some(p) => {
-        if o.recursive && Path::new(&p).is_dir() {
-          for entry in ignore::WalkBuilder::new(&p).standard_filters(false).build() {
-            if let Ok(e) = entry {
-              if e.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                expanded.push(Some(e.path().to_string_lossy().into_owned()));
-              }
-            }
-          }
-        } else {
-          expanded.push(Some(p));
-        }
-      }
-    }
-  }
-
-  let show_filename = !o.no_filename
-    && (o.with_filename || o.recursive || expanded.iter().filter(|s| s.is_some()).count() > 1);
+  let show_filename = !o.no_filename && (o.with_filename || o.recursive || o.files.len() > 1);
 
   let mut any_match = false;
   let mut had_error = false;
-  let stdout = io::stdout();
-  let mut out = stdout.lock();
+  let mut out = BufWriter::with_capacity(OUT_BUF_CAP, RawStdout);
 
-  for src in &expanded {
-    let path_label = match src {
-      Some(p) if show_filename => Some(p.clone()),
-      _ => None,
-    };
+  let mut search_one = |path_opt: Option<&Path>, label: Option<&[u8]>| -> bool {
     let mut sink = GrepSink {
       wtr: &mut out,
-      path: path_label,
+      path: if show_filename { label } else { None },
       line_number: o.line_number,
       count_only: o.count,
       files_with_matches: o.files_with_matches,
@@ -202,39 +198,109 @@ pub fn run(name: &str, argv: &[&str]) -> i32 {
       count: 0,
       matched: false,
     };
-    let res = match src {
+    let res = match path_opt {
       None => searcher.search_reader(&matcher, io::stdin().lock(), &mut sink),
-      Some(p) => searcher.search_path(&matcher, Path::new(p), &mut sink),
+      Some(p) => searcher.search_path(&matcher, p, &mut sink),
     };
     let matched = sink.matched;
     let count = sink.count;
     if let Err(e) = res {
+      if e.kind() == io::ErrorKind::BrokenPipe {
+        return true;
+      }
       if !o.no_messages {
-        let where_ = src.as_deref().unwrap_or("(standard input)");
+        let where_ = path_opt
+          .map(|p| p.to_string_lossy())
+          .unwrap_or_else(|| "(standard input)".into());
         eprintln!("{}: {}: {}", prog, where_, e);
       }
       had_error = true;
-      continue;
+      return false;
     }
     if matched {
       any_match = true;
     }
     if o.quiet && any_match {
-      return 0;
+      return true;
     }
     if o.count {
       if show_filename {
-        if let Some(p) = src {
-          let _ = write!(out, "{}:", p);
+        if let Some(p) = label {
+          let _ = out.write_all(p);
+          let _ = out.write_all(b":");
         }
       }
-      let _ = writeln!(out, "{}", count);
+      let mut num_buf = [0u8; 24];
+      let s = fmt_u64(count, &mut num_buf);
+      let _ = out.write_all(s);
+      let _ = out.write_all(b"\n");
     } else if o.files_with_matches && matched {
-      if let Some(p) = src {
-        let _ = writeln!(out, "{}", p);
+      if let Some(p) = label {
+        let _ = out.write_all(p);
+        let _ = out.write_all(b"\n");
+      }
+    }
+    false
+  };
+
+  if o.files.is_empty() {
+    if o.recursive {
+      for entry in ignore::WalkBuilder::new(".")
+        .standard_filters(false)
+        .build()
+      {
+        if let Ok(e) = entry {
+          if e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            let p = e.path();
+            #[cfg(unix)]
+            let label = std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str());
+            #[cfg(not(unix))]
+            let label_owned = p.to_string_lossy();
+            #[cfg(not(unix))]
+            let label = label_owned.as_bytes();
+            if search_one(Some(p), Some(label)) {
+              let _ = out.flush();
+              return if any_match { 0 } else { 1 };
+            }
+          }
+        }
+      }
+    } else if search_one(None, None) {
+      let _ = out.flush();
+      return if any_match { 0 } else { 1 };
+    }
+  } else {
+    for f in &o.files {
+      let p = Path::new(f);
+      if o.recursive && p.is_dir() {
+        for entry in ignore::WalkBuilder::new(p)
+          .standard_filters(false)
+          .build()
+        {
+          if let Ok(e) = entry {
+            if e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+              let ep = e.path();
+              #[cfg(unix)]
+              let label = std::os::unix::ffi::OsStrExt::as_bytes(ep.as_os_str());
+              #[cfg(not(unix))]
+              let label_owned = ep.to_string_lossy();
+              #[cfg(not(unix))]
+              let label = label_owned.as_bytes();
+              if search_one(Some(ep), Some(label)) {
+                let _ = out.flush();
+                return if any_match { 0 } else { 1 };
+              }
+            }
+          }
+        }
+      } else if search_one(Some(p), Some(f.as_bytes())) {
+        let _ = out.flush();
+        return if any_match { 0 } else { 1 };
       }
     }
   }
+
+  let _ = out.flush();
 
   if had_error {
     2
@@ -245,9 +311,26 @@ pub fn run(name: &str, argv: &[&str]) -> i32 {
   }
 }
 
+/// Fast zero-alloc unsigned integer formatting into a stack buffer.
+#[inline]
+fn fmt_u64(mut n: u64, buf: &mut [u8; 24]) -> &[u8] {
+  let mut i = buf.len();
+  if n == 0 {
+    i -= 1;
+    buf[i] = b'0';
+    return &buf[i..];
+  }
+  while n > 0 {
+    i -= 1;
+    buf[i] = b'0' + (n % 10) as u8;
+    n /= 10;
+  }
+  &buf[i..]
+}
+
 struct GrepSink<'a, W: Write> {
   wtr: &'a mut W,
-  path: Option<String>,
+  path: Option<&'a [u8]>,
   line_number: bool,
   count_only: bool,
   files_with_matches: bool,
@@ -258,6 +341,8 @@ struct GrepSink<'a, W: Write> {
 
 impl<'a, W: Write> Sink for GrepSink<'a, W> {
   type Error = io::Error;
+
+  #[inline]
   fn matched(&mut self, _searcher: &Searcher, mat: &SinkMatch) -> Result<bool, io::Error> {
     self.matched = true;
     self.count += 1;
@@ -267,27 +352,19 @@ impl<'a, W: Write> Sink for GrepSink<'a, W> {
     if self.count_only {
       return Ok(true); // keep counting, don't print lines
     }
-    if let Some(p) = &self.path {
-      write!(self.wtr, "{}:", p)?;
+    if let Some(p) = self.path {
+      self.wtr.write_all(p)?;
+      self.wtr.write_all(b":")?;
     }
     if self.line_number {
       if let Some(n) = mat.line_number() {
-        write!(self.wtr, "{}:", n)?;
+        let mut num_buf = [0u8; 24];
+        let s = fmt_u64(n, &mut num_buf);
+        self.wtr.write_all(s)?;
+        self.wtr.write_all(b":")?;
       }
     }
     self.wtr.write_all(mat.bytes())?;
     Ok(true)
   }
-}
-
-/// Escape regex metacharacters for `-F`/`fgrep` fixed-string matching.
-fn regex_escape(s: &str) -> String {
-  let mut out = String::with_capacity(s.len());
-  for c in s.chars() {
-    if "\\.^$|?*+()[]{}".contains(c) {
-      out.push('\\');
-    }
-    out.push(c);
-  }
-  out
 }

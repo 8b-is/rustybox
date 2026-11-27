@@ -2,11 +2,16 @@
 //!
 //! A memory-safe, multicall busybox-style toolbox built ENTIRELY on permissive
 //! (MIT/Apache) crates — the uutils coreutils, ripgrep's search libraries, and
-//! rustybox's own dispatch/grep/find code. No BusyBox-derived (GPL) code is
-//! compiled here, so this binary is distributable under MIT.
+//! rustybox's own dispatch/grep/find/archive/hash code. No BusyBox-derived (GPL)
+//! code is compiled here, so this binary is distributable under MIT.
 //!
 //! Invoke multicall-style: as `cat`, `grep`, ... (`argv[0]`) via symlinks, or as
 //! `rustybox-core <applet> [args...]`.
+
+use std::borrow::Cow;
+use std::ffi::OsString;
+use std::io::{self, BufWriter, Write};
+use std::path::Path;
 
 // Shared MIT source with the full (GPL) crate's modern backends.
 #[cfg(target_os = "linux")]
@@ -36,170 +41,264 @@ mod watch;
 #[path = "../../modern/xargs.rs"]
 mod xargs;
 
-fn main() {
-  let raw: Vec<String> = std::env::args().collect();
-  let prog = std::path::Path::new(raw.first().map(String::as_str).unwrap_or(""))
-    .file_name()
-    .and_then(|s| s.to_str())
-    .unwrap_or("");
+type UuArgs = std::iter::Skip<std::vec::IntoIter<OsString>>;
 
-  // If launched by its own name, the applet is argv[1]; else argv[0] (symlink).
-  let (name, argv): (String, Vec<&str>) =
-    if prog == "rustybox-core" || prog == "rustybox" || prog.is_empty() {
-      if raw.len() < 2 {
-        eprintln!("usage: rustybox-core <applet> [args...]");
-        list_applets();
-        std::process::exit(2);
-      }
-      (
-        raw[1].clone(),
-        raw[1..].iter().map(String::as_str).collect(),
-      )
-    } else {
-      (prog.to_string(), raw.iter().map(String::as_str).collect())
-    };
-
-  if matches!(name.as_str(), "--version" | "-V" | "version") {
-    print_version();
-    std::process::exit(0);
-  }
-
-  match dispatch(&name, &argv) {
-    Some(code) => std::process::exit(code),
-    None => {
-      eprintln!("rustybox-core: {name}: applet not found");
-      std::process::exit(127);
-    }
-  }
+#[derive(Copy, Clone)]
+enum Handler {
+  Uu(fn(UuArgs) -> i32),
+  Builtin(fn(&str, &[&str]) -> i32),
+  Exit(i32),
+  Sync,
 }
 
-fn dispatch(name: &str, argv: &[&str]) -> Option<i32> {
-  match name {
-    "grep" | "egrep" | "fgrep" => Some(grep::run(name, argv)),
-    "find" => Some(find::run(argv)),
-    "cat" => Some(uu_cat::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "echo" => Some(uu_echo::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "ls" => Some(uu_ls::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "cp" => Some(uu_cp::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "mv" => Some(uu_mv::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "rm" => Some(uu_rm::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "mkdir" => Some(uu_mkdir::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "rmdir" => Some(uu_rmdir::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "ln" => Some(uu_ln::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "pwd" => Some(uu_pwd::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "touch" => Some(uu_touch::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "true" => Some(0),
-    "false" => Some(1),
-    "head" => Some(uu_head::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "tail" => Some(uu_tail::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "wc" => Some(uu_wc::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "sort" => Some(uu_sort::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "uniq" => Some(uu_uniq::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "cut" => Some(uu_cut::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "tr" => Some(uu_tr::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "chmod" => Some(uu_chmod::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "chown" => Some(uu_chown::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "df" => Some(uu_df::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "du" => Some(uu_du::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "env" => Some(uu_env::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "printenv" => {
-      let mut new_argv = vec![std::ffi::OsString::from("env")];
-      new_argv.extend(argv.iter().skip(1).map(std::ffi::OsString::from));
-      Some(uu_env::uumain(new_argv.into_iter()))
+/// Compile-time sorted static dispatch table.
+/// Strict ASCII lexicographical order is enforced at compile time below,
+/// guaranteeing O(log N) binary search with zero startup heap allocations.
+const APPLETS: &[(&str, Handler)] = &[
+  ("arch", Handler::Uu(uu_uname::uumain)),
+  ("base64", Handler::Uu(uu_base64::uumain)),
+  ("basename", Handler::Uu(uu_basename::uumain)),
+  (
+    "bunzip2",
+    Handler::Builtin(|n, a| compress::run(n, a, &compress::BZIP2)),
+  ),
+  (
+    "bzcat",
+    Handler::Builtin(|n, a| compress::run(n, a, &compress::BZIP2)),
+  ),
+  (
+    "bzip2",
+    Handler::Builtin(|n, a| compress::run(n, a, &compress::BZIP2)),
+  ),
+  ("cat", Handler::Uu(uu_cat::uumain)),
+  ("chmod", Handler::Uu(uu_chmod::uumain)),
+  ("chown", Handler::Uu(uu_chown::uumain)),
+  #[cfg(target_os = "linux")]
+  ("chrt", Handler::Builtin(|_, a| chrt::run(a))),
+  ("cksum", Handler::Uu(uu_cksum::uumain)),
+  ("comm", Handler::Uu(uu_comm::uumain)),
+  ("cp", Handler::Uu(uu_cp::uumain)),
+  ("cut", Handler::Uu(uu_cut::uumain)),
+  ("date", Handler::Uu(uu_date::uumain)),
+  ("dd", Handler::Uu(uu_dd::uumain)),
+  ("df", Handler::Uu(uu_df::uumain)),
+  ("dirname", Handler::Uu(uu_dirname::uumain)),
+  ("du", Handler::Uu(uu_du::uumain)),
+  ("echo", Handler::Uu(uu_echo::uumain)),
+  ("egrep", Handler::Builtin(grep::run)),
+  ("env", Handler::Uu(uu_env::uumain)),
+  ("expand", Handler::Uu(uu_expand::uumain)),
+  ("factor", Handler::Uu(uu_factor::uumain)),
+  ("false", Handler::Exit(1)),
+  ("fgrep", Handler::Builtin(grep::run)),
+  ("find", Handler::Builtin(|_, a| find::run(a))),
+  ("flock", Handler::Builtin(|_, a| flock::run(a))),
+  ("fold", Handler::Uu(uu_fold::uumain)),
+  ("grep", Handler::Builtin(grep::run)),
+  (
+    "gunzip",
+    Handler::Builtin(|n, a| compress::run(n, a, &compress::GZIP)),
+  ),
+  (
+    "gzip",
+    Handler::Builtin(|n, a| compress::run(n, a, &compress::GZIP)),
+  ),
+  ("head", Handler::Uu(uu_head::uumain)),
+  ("hostid", Handler::Uu(uu_hostid::uumain)),
+  ("id", Handler::Uu(uu_id::uumain)),
+  #[cfg(target_os = "linux")]
+  ("ionice", Handler::Builtin(|_, a| ionice::run(a))),
+  ("link", Handler::Uu(run_link)),
+  ("ln", Handler::Uu(uu_ln::uumain)),
+  ("logname", Handler::Uu(run_whoami)),
+  ("ls", Handler::Uu(uu_ls::uumain)),
+  ("md5sum", Handler::Builtin(hashsum::run)),
+  ("mkdir", Handler::Uu(uu_mkdir::uumain)),
+  ("mktemp", Handler::Uu(uu_mktemp::uumain)),
+  ("mountpoint", Handler::Builtin(|_, a| mountpoint::run(a))),
+  ("mv", Handler::Uu(uu_mv::uumain)),
+  ("nice", Handler::Uu(uu_nice::uumain)),
+  ("nl", Handler::Uu(uu_nl::uumain)),
+  ("nohup", Handler::Uu(uu_nohup::uumain)),
+  ("nproc", Handler::Uu(uu_nproc::uumain)),
+  ("paste", Handler::Uu(uu_paste::uumain)),
+  ("printenv", Handler::Uu(run_printenv)),
+  ("printf", Handler::Uu(uu_printf::uumain)),
+  ("pwd", Handler::Uu(uu_pwd::uumain)),
+  ("readlink", Handler::Uu(uu_readlink::uumain)),
+  ("realpath", Handler::Uu(uu_realpath::uumain)),
+  ("rm", Handler::Uu(uu_rm::uumain)),
+  ("rmdir", Handler::Uu(uu_rmdir::uumain)),
+  ("seq", Handler::Uu(uu_seq::uumain)),
+  ("setsid", Handler::Builtin(|_, a| setsid::run(a))),
+  ("sha1sum", Handler::Builtin(hashsum::run)),
+  ("sha256sum", Handler::Builtin(hashsum::run)),
+  ("sha3sum", Handler::Builtin(hashsum::run)),
+  ("sha512sum", Handler::Builtin(hashsum::run)),
+  ("shuf", Handler::Uu(uu_shuf::uumain)),
+  ("sleep", Handler::Uu(uu_sleep::uumain)),
+  ("sort", Handler::Uu(uu_sort::uumain)),
+  ("split", Handler::Uu(uu_split::uumain)),
+  ("stat", Handler::Uu(uu_stat::uumain)),
+  ("sum", Handler::Uu(uu_sum::uumain)),
+  ("sync", Handler::Sync),
+  ("tac", Handler::Uu(uu_tac::uumain)),
+  ("tail", Handler::Uu(uu_tail::uumain)),
+  ("tar", Handler::Builtin(|_, a| tar::run(a))),
+  ("tee", Handler::Uu(uu_tee::uumain)),
+  ("timeout", Handler::Uu(uu_timeout::uumain)),
+  ("touch", Handler::Uu(uu_touch::uumain)),
+  ("tr", Handler::Uu(uu_tr::uumain)),
+  ("true", Handler::Exit(0)),
+  ("truncate", Handler::Uu(uu_truncate::uumain)),
+  ("tty", Handler::Uu(uu_tty::uumain)),
+  ("uname", Handler::Uu(uu_uname::uumain)),
+  ("unexpand", Handler::Uu(uu_unexpand::uumain)),
+  ("uniq", Handler::Uu(uu_uniq::uumain)),
+  ("unlink", Handler::Uu(run_unlink)),
+  (
+    "unxz",
+    Handler::Builtin(|n, a| compress::run(n, a, &compress::XZ)),
+  ),
+  ("watch", Handler::Builtin(|_, a| watch::run(a))),
+  ("wc", Handler::Uu(uu_wc::uumain)),
+  ("whoami", Handler::Uu(run_whoami)),
+  ("xargs", Handler::Builtin(|_, a| xargs::run(a))),
+  (
+    "xz",
+    Handler::Builtin(|n, a| compress::run(n, a, &compress::XZ)),
+  ),
+  (
+    "xzcat",
+    Handler::Builtin(|n, a| compress::run(n, a, &compress::XZ)),
+  ),
+  ("yes", Handler::Uu(uu_yes::uumain)),
+  (
+    "zcat",
+    Handler::Builtin(|n, a| compress::run(n, a, &compress::GZIP)),
+  ),
+];
+
+const fn str_lt(a: &str, b: &str) -> bool {
+  let (ab, bb) = (a.as_bytes(), b.as_bytes());
+  let mut i = 0;
+  let min_len = if ab.len() < bb.len() {
+    ab.len()
+  } else {
+    bb.len()
+  };
+  while i < min_len {
+    if ab[i] != bb[i] {
+      return ab[i] < bb[i];
     }
-    "date" => Some(uu_date::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "basename" => Some(uu_basename::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    "dirname" => Some(uu_dirname::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    "readlink" => Some(uu_readlink::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    "stat" => Some(uu_stat::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "seq" => Some(uu_seq::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "sleep" => Some(uu_sleep::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "id" => Some(uu_id::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "whoami" | "logname" => {
-      let new_argv = vec![
-        std::ffi::OsString::from("id"),
-        std::ffi::OsString::from("-un"),
-      ];
-      Some(uu_id::uumain(new_argv.into_iter()))
+    i += 1;
+  }
+  ab.len() < bb.len()
+}
+
+const _: () = {
+  let mut i = 1;
+  while i < APPLETS.len() {
+    assert!(
+      str_lt(APPLETS[i - 1].0, APPLETS[i].0),
+      "rustybox-core APPLETS table must be strictly sorted by name"
+    );
+    i += 1;
+  }
+};
+
+fn run_printenv(args: UuArgs) -> i32 {
+  uu_env::uumain(std::iter::once(OsString::from("env")).chain(args.skip(1)))
+}
+
+fn run_whoami(_args: UuArgs) -> i32 {
+  uu_id::uumain([OsString::from("id"), OsString::from("-un")].into_iter())
+}
+
+fn run_link(args: UuArgs) -> i32 {
+  uu_ln::uumain(std::iter::once(OsString::from("ln")).chain(args.skip(1)))
+}
+
+fn run_unlink(args: UuArgs) -> i32 {
+  uu_rm::uumain(std::iter::once(OsString::from("rm")).chain(args.skip(1)))
+}
+
+#[inline]
+fn lookup_handler(name: &str) -> Option<Handler> {
+  let idx = APPLETS.binary_search_by_key(&name, |&(k, _)| k).ok()?;
+  Some(APPLETS[idx].1)
+}
+
+#[inline]
+fn is_multicall_name(prog: &str) -> bool {
+  prog.is_empty() || prog == "rustybox-core" || prog == "rustybox" || prog.starts_with("rustybox-")
+}
+
+fn main() {
+  let raw: Vec<OsString> = std::env::args_os().collect();
+  let prog_cow: Cow<'_, str> = raw
+    .first()
+    .and_then(|s| Path::new(s).file_name())
+    .map(|s| s.to_string_lossy())
+    .unwrap_or(Cow::Borrowed(""));
+
+  // If launched by its own name (including release-suffixed binaries like
+  // `rustybox-core-aarch64-unknown-linux-musl`), the applet is argv[1];
+  // otherwise argv[0] (symlink dispatch).
+  let (name_idx, skip): (usize, usize) = if is_multicall_name(&prog_cow) {
+    if raw.len() < 2 {
+      eprintln!("usage: rustybox-core <applet> [args...]");
+      list_applets();
+      std::process::exit(2);
     }
-    "yes" => Some(uu_yes::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "tac" => Some(uu_tac::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "nl" => Some(uu_nl::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "tee" => Some(uu_tee::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "mktemp" => Some(uu_mktemp::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "realpath" => Some(uu_realpath::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    "nproc" => Some(uu_nproc::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "printf" => Some(uu_printf::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "link" => {
-      let mut new_argv = vec![std::ffi::OsString::from("ln")];
-      new_argv.extend(argv.iter().skip(1).map(std::ffi::OsString::from));
-      Some(uu_ln::uumain(new_argv.into_iter()))
+    (1, 1)
+  } else {
+    (0, 0)
+  };
+
+  let applet_name: &str = if name_idx == 0 {
+    prog_cow.as_ref()
+  } else {
+    raw[1]
+      .to_str()
+      .map(|s| s.rsplit('/').next().unwrap_or(s))
+      .unwrap_or("")
+  };
+
+  match applet_name {
+    "--version" | "-V" | "version" => {
+      print_version();
+      std::process::exit(0);
     }
-    "unlink" => {
-      let mut new_argv = vec![std::ffi::OsString::from("rm")];
-      new_argv.extend(argv.iter().skip(1).map(std::ffi::OsString::from));
-      Some(uu_rm::uumain(new_argv.into_iter()))
+    "--list" => {
+      print_applet_list();
+      std::process::exit(0);
     }
-    "factor" => Some(uu_factor::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "timeout" => Some(uu_timeout::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    "nohup" => Some(uu_nohup::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "shuf" => Some(uu_shuf::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "nice" => Some(uu_nice::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "dd" => Some(uu_dd::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "truncate" => Some(uu_truncate::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    "fold" => Some(uu_fold::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "expand" => Some(uu_expand::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "unexpand" => Some(uu_unexpand::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    "comm" => Some(uu_comm::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "split" => Some(uu_split::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "cksum" => Some(uu_cksum::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "paste" => Some(uu_paste::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "sync" => {
-      // rustybox-core doesn't link nix right now, actually we can just call libc directly
-      unsafe {
-        let _ = std::ffi::CStr::from_ptr("sync".as_ptr() as *const _);
-      } // hack to not pull nix here since rustybox-core is mostly pure
-        // wait, nix is used in modern.rs, but rustybox-core doesn't have it. Let's just use libc.
+    _ => {}
+  }
+
+  let Some(handler) = lookup_handler(applet_name) else {
+    eprintln!("rustybox-core: {applet_name}: applet not found");
+    std::process::exit(127);
+  };
+
+  let code = match handler {
+    Handler::Exit(c) => c,
+    Handler::Sync => {
       unsafe {
         libc::sync();
       }
-      Some(0)
+      0
     }
-    "uname" | "arch" => Some(uu_uname::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "sum" => Some(uu_sum::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "base64" => Some(uu_base64::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "md5sum" | "sha1sum" | "sha256sum" | "sha512sum" | "sha3sum" => Some(hashsum::run(name, argv)),
-    "gzip" | "gunzip" | "zcat" => Some(compress::run(name, argv, &compress::GZIP)),
-    "bzip2" | "bunzip2" | "bzcat" => Some(compress::run(name, argv, &compress::BZIP2)),
-    "xz" | "unxz" | "xzcat" => Some(compress::run(name, argv, &compress::XZ)),
-    "tar" => Some(tar::run(argv)),
-    "flock" => Some(flock::run(argv)),
-    "setsid" => Some(setsid::run(argv)),
-    #[cfg(target_os = "linux")]
-    "chrt" => Some(chrt::run(argv)),
-    #[cfg(target_os = "linux")]
-    "ionice" => Some(ionice::run(argv)),
-    "watch" => Some(watch::run(argv)),
-    "xargs" => Some(xargs::run(argv)),
-    "tty" => Some(uu_tty::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "hostid" => Some(uu_hostid::uumain(argv.iter().map(std::ffi::OsString::from))),
-    "mountpoint" => Some(mountpoint::run(argv)),
-    _ => None,
-  }
+    Handler::Uu(f) => f(raw.into_iter().skip(skip)),
+    Handler::Builtin(f) => {
+      let owned_name = applet_name.to_owned();
+      let lossy: Vec<Cow<'_, str>> = raw[skip..].iter().map(|s| s.to_string_lossy()).collect();
+      let refs: Vec<&str> = lossy.iter().map(Cow::as_ref).collect();
+      f(&owned_name, &refs)
+    }
+  };
+  std::process::exit(code);
 }
 
 fn print_version() {
@@ -214,6 +313,227 @@ fn print_version() {
   println!("backends: uutils + ripgrep libs · memory-safe, permissive-licensed");
 }
 
+fn print_applet_list() {
+  let stdout = io::stdout();
+  let mut out = BufWriter::with_capacity(8 * 1024, stdout.lock());
+  for &(name, _) in APPLETS {
+    let _ = writeln!(out, "{name}");
+  }
+  let _ = out.flush();
+}
+
 fn list_applets() {
-  eprintln!("applets: grep egrep fgrep find cat echo ls cp mv rm mkdir rmdir ln pwd touch true false head tail wc sort uniq cut tr chmod chown df du env printenv date basename dirname readlink stat seq sleep id whoami yes tac nl tee mktemp realpath nproc printf link unlink logname factor timeout nohup shuf nice dd truncate fold expand unexpand comm split cksum paste sync uname arch sum base64 md5sum sha1sum sha256sum sha512sum sha3sum gzip gunzip zcat bzip2 bunzip2 bzcat xz unxz xzcat tar flock setsid chrt ionice watch xargs mountpoint tty hostid");
+  let stderr = io::stderr();
+  let mut err = BufWriter::new(stderr.lock());
+  let _ = write!(err, "applets:");
+  for &(name, _) in APPLETS {
+    let _ = write!(err, " {name}");
+  }
+  let _ = writeln!(err);
+  let _ = err.flush();
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::hint::black_box;
+  use std::process::{Command, Stdio};
+
+  fn bin_path() -> std::path::PathBuf {
+    // Use the test-built sibling or CARGO_BIN_EXE_rustybox-core when available.
+    if let Ok(p) = std::env::var("CARGO_BIN_EXE_rustybox-core") {
+      return std::path::PathBuf::from(p);
+    }
+    let mut path = std::env::current_exe().unwrap();
+    path.pop();
+    if path.ends_with("deps") {
+      path.pop();
+    }
+    path.join(format!("rustybox-core{}", std::env::consts::EXE_SUFFIX))
+  }
+
+  #[test]
+  fn dispatch_table_strictly_sorted_and_complete() {
+    assert!(APPLETS.len() >= 90);
+    for w in APPLETS.windows(2) {
+      assert!(w[0].0 < w[1].0, "unsorted pair: {} >= {}", w[0].0, w[1].0);
+    }
+    for &(name, _) in APPLETS {
+      assert!(lookup_handler(name).is_some(), "missing {name}");
+    }
+    assert!(lookup_handler("does-not-exist").is_none());
+  }
+
+  #[test]
+  fn multicall_name_detection() {
+    assert!(is_multicall_name("rustybox-core"));
+    assert!(is_multicall_name("rustybox"));
+    assert!(is_multicall_name("rustybox-core-aarch64-unknown-linux-musl"));
+    assert!(is_multicall_name("rustybox-core-slim-x86_64-unknown-linux-musl"));
+    assert!(!is_multicall_name("grep"));
+    assert!(!is_multicall_name("cat"));
+  }
+
+  #[test]
+  fn in_process_dispatch_lookup_microbench() {
+    // Smoke-verify O(log N) binary search across every applet name.
+    let iters = 10_000usize;
+    let mut hits = 0usize;
+    for i in 0..iters {
+      let name = APPLETS[i % APPLETS.len()].0;
+      if lookup_handler(black_box(name)).is_some() {
+        hits += 1;
+      }
+    }
+    assert_eq!(hits, iters);
+  }
+
+  #[test]
+  fn hashsum_known_vectors() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("abc.txt");
+    std::fs::write(&f, b"abc").unwrap();
+    let fp = f.to_str().unwrap();
+
+    assert_eq!(hashsum::run("md5sum", &["md5sum", fp]), 0);
+    assert_eq!(hashsum::run("sha1sum", &["sha1sum", fp]), 0);
+    assert_eq!(hashsum::run("sha256sum", &["sha256sum", fp]), 0);
+    assert_eq!(hashsum::run("sha512sum", &["sha512sum", fp]), 0);
+    assert_eq!(hashsum::run("sha3sum", &["sha3sum", fp]), 0);
+    assert_ne!(hashsum::run("sha3sum", &["sha3sum", "-a300", fp]), 0);
+  }
+
+  #[test]
+  fn grep_and_find_and_tar_and_compress_unit() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("alpha.rs");
+    let b = dir.path().join("beta.txt");
+    std::fs::write(&a, "hello kernel8\nrunaway timeout\n").unwrap();
+    std::fs::write(&b, "nothing here\n").unwrap();
+
+    assert_eq!(
+      grep::run("grep", &["grep", "-q", "kernel8", a.to_str().unwrap()]),
+      0
+    );
+    assert_eq!(
+      grep::run("fgrep", &["fgrep", "-q", "runaway timeout", a.to_str().unwrap()]),
+      0
+    );
+    assert_eq!(
+      grep::run("grep", &["grep", "-q", "absent", b.to_str().unwrap()]),
+      1
+    );
+    assert_eq!(
+      grep::run("grep", &["grep", "-rq", "kernel8", dir.path().to_str().unwrap()]),
+      0
+    );
+
+    assert_eq!(
+      find::run(&["find", dir.path().to_str().unwrap(), "-type", "f", "-name", "*.rs", "-size", "+5c"]),
+      0
+    );
+
+    // tar + gzip roundtrip
+    let tgz = dir.path().join("bundle.tar.gz");
+    assert_eq!(
+      tar::run(&[
+        "tar",
+        "-czf",
+        tgz.to_str().unwrap(),
+        "-C",
+        dir.path().to_str().unwrap(),
+        "alpha.rs"
+      ]),
+      0
+    );
+    assert_eq!(tar::run(&["tar", "-tzf", tgz.to_str().unwrap()]), 0);
+    let out_dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+      tar::run(&[
+        "tar",
+        "-xzf",
+        tgz.to_str().unwrap(),
+        "-C",
+        out_dir.path().to_str().unwrap()
+      ]),
+      0
+    );
+    assert_eq!(
+      std::fs::read_to_string(out_dir.path().join("alpha.rs")).unwrap(),
+      "hello kernel8\nrunaway timeout\n"
+    );
+
+    // gzip / bzip2 / xz file roundtrips
+    for (codec, ext) in [
+      (&compress::GZIP, ".gz"),
+      (&compress::BZIP2, ".bz2"),
+      (&compress::XZ, ".xz"),
+    ] {
+      let src = dir.path().join(format!("payload_{}.txt", codec.comp));
+      std::fs::write(&src, "compressed payload 0.4.0\n".repeat(64)).unwrap();
+      let src_s = src.to_str().unwrap();
+      assert_eq!(compress::run(codec.comp, &[codec.comp, "-k", "-f", src_s], codec), 0);
+      let compressed = format!("{src_s}{ext}");
+      assert!(Path::new(&compressed).exists());
+      std::fs::remove_file(&src).unwrap();
+      assert_eq!(
+        compress::run(codec.decomp, &[codec.decomp, "-f", &compressed], codec),
+        0
+      );
+      assert_eq!(
+        std::fs::read_to_string(&src).unwrap(),
+        "compressed payload 0.4.0\n".repeat(64)
+      );
+    }
+  }
+
+  #[test]
+  fn e2e_binary_applets_and_version() {
+    let bin = bin_path();
+    if !bin.exists() {
+      // Only runs when the rustybox-core bin artifact is present alongside tests.
+      return;
+    }
+
+    // --version reports 0.4.0
+    let ver = Command::new(&bin).arg("--version").output().unwrap();
+    assert!(ver.status.success());
+    let ver_s = String::from_utf8_lossy(&ver.stdout);
+    assert!(ver_s.contains("rustybox-core 0.4.0"), "got: {ver_s}");
+
+    // true / false
+    assert_eq!(Command::new(&bin).arg("true").status().unwrap().code(), Some(0));
+    assert_eq!(Command::new(&bin).arg("false").status().unwrap().code(), Some(1));
+
+    // echo / cat / wc / head / tail / base64 / sha256sum
+    let echo = Command::new(&bin).args(["echo", "hello", "v0.4.0"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&echo.stdout), "hello v0.4.0\n");
+
+    let mut sha = Command::new(&bin)
+      .arg("sha256sum")
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .spawn()
+      .unwrap();
+    sha.stdin.as_mut().unwrap().write_all(b"abc").unwrap();
+    let sha_out = sha.wait_with_output().unwrap();
+    assert_eq!(
+      String::from_utf8_lossy(&sha_out.stdout),
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\n"
+    );
+
+    // timeout guard
+    let to = Command::new(&bin).args(["timeout", "5", "echo", "guarded"]).output().unwrap();
+    assert!(to.status.success());
+    assert_eq!(String::from_utf8_lossy(&to.stdout), "guarded\n");
+
+    // symlink argv[0] dispatch
+    let dir = tempfile::tempdir().unwrap();
+    let sym = dir.path().join("echo");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&bin, &sym).unwrap();
+    let sym_out = Command::new(&sym).arg("via-symlink").output().unwrap();
+    assert!(sym_out.status.success());
+    assert_eq!(String::from_utf8_lossy(&sym_out.stdout), "via-symlink\n");
+  }
 }

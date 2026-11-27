@@ -1,0 +1,5 @@
+worker.ts
+wrangler.jsonc
+.assetsignore
+*.test.ts
+*.test.mjs

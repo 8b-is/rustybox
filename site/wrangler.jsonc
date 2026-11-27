@@ -1,0 +1,78 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "rustybox-io",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-03-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": true,
+  "upload_source_maps": true,
+
+  // Custom domains for production deployment
+  "routes": [
+    { "pattern": "rustybox.io", "custom_domain": true },
+    { "pattern": "www.rustybox.io", "custom_domain": true }
+  ],
+
+  // Static site assets served via Worker for universal security headers,
+  // immutable asset caching, and RFC 10008 `/.well-known/search` handling.
+  // Internal files (worker.ts, wrangler.jsonc) are excluded via .assetsignore.
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": true
+  },
+
+  // Workers Version Retention & Gradual Rollout telemetry binding:
+  // Deploy progressively with:
+  //   wrangler versions upload --tag v0.4.0 --message "rustybox.io v0.4.0 reskin + Search for Agents"
+  //   wrangler versions deploy <VERSION_ID>@10% <PREV_VERSION_ID>@90%
+  //   wrangler versions deploy <VERSION_ID>@100%
+  // Roll back instantly if needed:
+  //   wrangler rollback
+  "version_metadata": {
+    "binding": "CF_VERSION_METADATA"
+  },
+
+  "placement": {
+    "mode": "smart"
+  },
+
+  // Production Observability: both Workers Logs and Traces enabled
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+
+  "vars": {
+    "SITE_VERSION": "0.4.0",
+    "AGENT_SEARCH_ENABLED": "true"
+  },
+
+  // Staging / canary environment for pre-production verification
+  "env": {
+    "canary": {
+      "name": "rustybox-io-canary",
+      "workers_dev": true,
+      "vars": {
+        "SITE_VERSION": "0.4.0-canary",
+        "AGENT_SEARCH_ENABLED": "true"
+      },
+      "observability": {
+        "enabled": true,
+        "logs": { "enabled": true, "head_sampling_rate": 1 },
+        "traces": { "enabled": true, "head_sampling_rate": 1 }
+      }
+    }
+  }
+}

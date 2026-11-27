@@ -5,7 +5,7 @@ resolver = "2"
 [package]
 name = "rustybox"
 authors = ["Samuel Ainsworth"]
-version = "0.3.0"
+version = "0.4.0"
 publish = false
 edition = "2021"
 # BusyBox lineage: the transpiled tree is a GPLv2 derivative and stays GPLv2.
@@ -103,14 +103,13 @@ ignore = { version = "0.4", optional = true }
 # the transpiled unsafe FFI.
 nix = { version = "0.29", features = ["net", "ioctl", "mount", "user", "fs", "process", "signal", "term"] }
 
-# md5sum/sha*sum (MIGRATION.md): uu_hashsum has been stuck at 0.5 for 7+
-# months while the rest of the uutils family we depend on is at 0.9 --
-# genuinely blocked, not worth waiting on. RustCrypto's per-algorithm
-# crates are audited and widely used well beyond uutils.
-md-5 = { version = "0.10", optional = true }
-sha1 = { version = "0.10", optional = true }
-sha2 = { version = "0.10", optional = true }
-sha3 = { version = "0.10", optional = true }
+# md5sum/sha*sum (MIGRATION.md): RustCrypto's per-algorithm crates aligned to
+# digest 0.11 (same versions uutils uu_cksum pulls in — zero duplicate crypto
+# crates and runtime ARMv8 SHA2 / x86 SHA-NI hardware acceleration built in).
+md-5 = { version = "0.11", optional = true }
+sha1 = { version = "0.11", optional = true }
+sha2 = { version = "0.11", optional = true }
+sha3 = { version = "0.12", optional = true }
 
 [dev-dependencies]
 duct = "0.13.3"
@@ -118,13 +117,38 @@ tempfile = "3.1.0"
 
 # See https://github.com/johnthagen/min-sized-rust
 [profile.release]
-opt-level = 'z'      # optimize for size
-lto = true           # cross-crate inlining + dead-code elimination
-codegen-units = 1    # better optimization, smaller output
-panic = "abort"      # drop unwinding tables (real size win, not symbol stripping)
-strip = false        # keep symbols — size comes from build flags + UPX, not stripping
-# Release artifacts are UPX --best --lzma compressed in CI (docker/release), so
-# the shipped binary is small on disk while symbols stay in the image.
+opt-level = 'z'      # compact codegen for cold CLI/clap/ICU tables
+lto = "fat"          # full cross-crate inlining + dead-code elimination
+codegen-units = 1    # maximum optimization & smallest output
+panic = "abort"      # drop unwinding tables
+strip = "symbols"    # strip symbol tables for lean release binaries
+
+# Hot-path SIMD search, compression, and hashing kernels get -O3 vectorization
+# & loop unrolling while keeping the large CLI/regex/uutils crates at opt-level='z'.
+[profile.release.package.rustybox-core]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.aho-corasick]
+opt-level = 3
+[profile.release.package.flate2]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.simd-adler32]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.sha1]
+opt-level = 3
+[profile.release.package.md-5]
+opt-level = 3
+[profile.release.package.sha3]
+opt-level = 3
+[profile.release.package.keccak]
+opt-level = 3
 
 [features]
 # Modern memory-safe backends (MIGRATION.md). `modern` = all wired so far.
@@ -154,7 +178,7 @@ modern-chown = ["dep:uu_chown", "chown"]
 modern-df = ["dep:uu_df", "df"]
 modern-du = ["dep:uu_du", "du"]
 modern-env = ["dep:uu_env", "env"]
-modern-printenv = ["env"]
+modern-printenv = ["dep:uu_env", "env"]
 modern-date = ["dep:uu_date", "date"]
 modern-basename = ["dep:uu_basename", "basename"]
 modern-dirname = ["dep:uu_dirname", "dirname"]
@@ -163,7 +187,7 @@ modern-stat = ["dep:uu_stat", "stat"]
 modern-seq = ["dep:uu_seq", "seq"]
 modern-sleep = ["dep:uu_sleep", "sleep"]
 modern-id = ["dep:uu_id", "id"]
-modern-whoami = ["id"]
+modern-whoami = ["dep:uu_id", "id"]
 modern-yes = ["dep:uu_yes", "yes"]
 modern-tac = ["dep:uu_tac", "tac"]
 modern-nl = ["dep:uu_nl", "nl"]
@@ -172,9 +196,9 @@ modern-mktemp = ["dep:uu_mktemp", "mktemp"]
 modern-realpath = ["dep:uu_realpath", "realpath"]
 modern-nproc = ["dep:uu_nproc", "nproc"]
 modern-printf = ["dep:uu_printf", "printf"]
-modern-link = ["ln"]
-modern-unlink = ["rm"]
-modern-logname = ["id"]
+modern-link = ["dep:uu_ln", "ln"]
+modern-unlink = ["dep:uu_rm", "rm"]
+modern-logname = ["dep:uu_id", "id"]
 modern-factor = ["dep:uu_factor", "factor"]
 modern-grep = ["dep:grep-regex", "dep:grep-searcher", "dep:ignore", "grep", "egrep", "fgrep"]
 modern-find = ["dep:walkdir", "dep:globset", "find"]

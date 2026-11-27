@@ -1,34 +1,56 @@
 //! `md5sum`/`sha1sum`/`sha256sum`/`sha512sum`/`sha3sum` on RustCrypto's
-//! `md-5`/`sha1`/`sha2`/`sha3` crates, instead of the transpiled version's
-//! own hand-written hash implementations (`libbb/hash_md5_sha.rs`).
-//!
-//! MIGRATION.md's plan was uutils' `uu_hashsum`, but it's been stuck at
-//! 0.5 for 7+ months (checked crates.io directly) while the rest of the
-//! uutils family we depend on is at 0.9 — genuinely blocked, not a "just
-//! wait a bit" situation. RustCrypto's per-algorithm crates are a better
-//! fit anyway: audited, widely used well beyond uutils, and each exposes
-//! the exact same `Digest` trait (`new`/`update`/`finalize`), so all five
-//! algorithms share one small dispatcher instead of needing a full
-//! coreutils-wrapper crate's surface.
+//! `md-5`/`sha1`/`sha2`/`sha3` crates (digest 0.11+, with runtime ARMv8 SHA2
+//! and x86 SHA-NI hardware acceleration).
 //!
 //! Covers the full CLI surface: plain hashing of files or stdin (`-`),
-//! `-c` check mode against a checksum file (accepting both the `HASH
-//! filename` and `HASH *filename` binary-marker separators), `-s`
-//! (status-only) and `-w` (warn on malformed lines), `-b`/`-t` (accepted,
-//! no-ops — GNU compat, this implementation has no binary/text mode
-//! distinction), and sha3sum's `-a WIDTH` output-width flag, restricted to
-//! the four values that are actually standardized SHA3 (224/256/384/512
-//! per FIPS 202) rather than the transpiled version's looser "any multiple
-//! of 32" — anything else isn't a real SHA3 variant, just an artifact of
-//! the hand-rolled sponge construction allowing arbitrary parameters.
+//! `-c` check mode against a checksum file (accepting both `HASH  filename`
+//! and `HASH *filename` separators), `-s` (status-only) and `-w` (warn on
+//! malformed lines), `-b`/`-t` (GNU no-ops), and sha3sum's `-a WIDTH`
+//! (224/256/384/512 per FIPS 202).
 
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 
 use md5::Md5;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use sha3::{Sha3_224, Sha3_256, Sha3_384, Sha3_512};
+
+const READ_BUF_SIZE: usize = 128 * 1024;
+const OUT_BUF_SIZE: usize = 64 * 1024;
+const HEX_LUT: &[u8; 16] = b"0123456789abcdef";
+
+/// Direct fd-1 writer bypassing `StdoutLock`'s `LineWriter` for bulk checksum output.
+struct RawStdout;
+
+impl Write for RawStdout {
+  #[inline]
+  fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+    #[cfg(unix)]
+    {
+      loop {
+        let n = unsafe { libc::write(libc::STDOUT_FILENO, buf.as_ptr().cast(), buf.len()) };
+        if n >= 0 {
+          return Ok(n as usize);
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+          continue;
+        }
+        return Err(err);
+      }
+    }
+    #[cfg(not(unix))]
+    {
+      io::stdout().write(buf)
+    }
+  }
+
+  #[inline]
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}
 
 enum Algo {
   Md5,
@@ -38,23 +60,36 @@ enum Algo {
   Sha3(u32),
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-  bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// Zero-allocation lowercase hex encoding into a caller-provided stack buffer.
+#[inline]
+fn hex_encode_into(bytes: &[u8], out: &mut [u8; 128]) -> usize {
+  let mut i = 0;
+  for &b in bytes {
+    out[i] = HEX_LUT[(b >> 4) as usize];
+    out[i + 1] = HEX_LUT[(b & 0x0f) as usize];
+    i += 2;
+  }
+  i
 }
 
-fn hash_reader(algo: &Algo, mut r: impl Read) -> io::Result<String> {
-  let mut buf = [0u8; 65536];
+fn hash_reader(
+  algo: &Algo,
+  mut r: impl Read,
+  buf: &mut [u8],
+  hex_out: &mut [u8; 128],
+) -> io::Result<usize> {
   macro_rules! digest_loop {
     ($hasher:expr) => {{
       let mut h = $hasher;
       loop {
-        let n = r.read(&mut buf)?;
-        if n == 0 {
-          break;
+        match r.read(buf) {
+          Ok(0) => break,
+          Ok(n) => h.update(&buf[..n]),
+          Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+          Err(e) => return Err(e),
         }
-        h.update(&buf[..n]);
       }
-      hex_encode(&h.finalize())
+      hex_encode_into(&h.finalize(), hex_out)
     }};
   }
   Ok(match algo {
@@ -70,11 +105,16 @@ fn hash_reader(algo: &Algo, mut r: impl Read) -> io::Result<String> {
   })
 }
 
-fn hash_path(algo: &Algo, path: &str) -> io::Result<String> {
+fn hash_path(
+  algo: &Algo,
+  path: &str,
+  buf: &mut [u8],
+  hex_out: &mut [u8; 128],
+) -> io::Result<usize> {
   if path == "-" {
-    hash_reader(algo, io::stdin().lock())
+    hash_reader(algo, io::stdin().lock(), buf, hex_out)
   } else {
-    hash_reader(algo, File::open(path)?)
+    hash_reader(algo, File::open(path)?, buf, hex_out)
   }
 }
 
@@ -132,20 +172,35 @@ fn parse_args<'a>(algo_is_sha3: bool, argv: &[&'a str]) -> Result<(Opts, Vec<&'a
 
 fn print_hashes(algo: &Algo, files: &[&str]) -> i32 {
   let mut status = 0;
+  let mut buf = vec![0u8; READ_BUF_SIZE];
+  let mut hex_out = [0u8; 128];
+  let mut out = BufWriter::with_capacity(OUT_BUF_SIZE, RawStdout);
+
   for path in files {
-    match hash_path(algo, path) {
-      Ok(hex) => println!("{hex}  {path}"),
+    match hash_path(algo, path, &mut buf, &mut hex_out) {
+      Ok(hex_len) => {
+        let _ = out.write_all(&hex_out[..hex_len]);
+        let _ = out.write_all(b"  ");
+        let _ = out.write_all(path.as_bytes());
+        let _ = out.write_all(b"\n");
+      }
       Err(e) => {
+        let _ = out.flush();
         eprintln!("{path}: {e}");
         status = 1;
       }
     }
   }
+  let _ = out.flush();
   status
 }
 
 fn check_files(algo: &Algo, prog: &str, files: &[&str], o: &Opts) -> i32 {
   let mut status = 0;
+  let mut buf = vec![0u8; READ_BUF_SIZE];
+  let mut hex_out = [0u8; 128];
+  let mut out = BufWriter::with_capacity(OUT_BUF_SIZE, RawStdout);
+
   for list_path in files {
     let content = if *list_path == "-" {
       let mut s = String::new();
@@ -179,25 +234,28 @@ fn check_files(algo: &Algo, prog: &str, files: &[&str], o: &Opts) -> i32 {
         continue;
       };
       total += 1;
-      let expected = &line[..idx];
+      let expected = line[..idx].as_bytes();
       let filename = &line[idx + 2..];
-      let ok = match hash_path(algo, filename) {
-        Ok(actual) => actual.eq_ignore_ascii_case(expected),
+      let ok = match hash_path(algo, filename, &mut buf, &mut hex_out) {
+        Ok(hex_len) => hex_out[..hex_len].eq_ignore_ascii_case(expected),
         Err(_) => false,
       };
       if ok {
         if !o.status {
-          println!("{filename}: OK");
+          let _ = out.write_all(filename.as_bytes());
+          let _ = out.write_all(b": OK\n");
         }
       } else {
         if !o.status {
-          println!("{filename}: FAILED");
+          let _ = out.write_all(filename.as_bytes());
+          let _ = out.write_all(b": FAILED\n");
         }
         failed += 1;
         status = 1;
       }
     }
 
+    let _ = out.flush();
     if failed != 0 && !o.status {
       eprintln!("{prog}: WARNING: {failed} of {total} computed checksums did NOT match");
     }
@@ -206,6 +264,7 @@ fn check_files(algo: &Algo, prog: &str, files: &[&str], o: &Opts) -> i32 {
       eprintln!("{prog}: {list_path}: no checksum lines found");
     }
   }
+  let _ = out.flush();
   status
 }
 
@@ -227,18 +286,16 @@ pub fn run(name: &str, argv: &[&str]) -> i32 {
     _ => unreachable!("only registered for the five hashsum applet names"),
   };
 
-  let result = if opts.check {
+  if opts.check {
     check_files(&algo, name, &files, &opts)
   } else {
     print_hashes(&algo, &files)
-  };
-  io::stdout().flush().ok();
-  result
+  }
 }
 
 #[allow(dead_code)]
 pub fn run_and_exit(argv: &[&str]) -> ! {
-  let name = std::path::Path::new(argv.first().map(|s| *s).unwrap_or(""))
+  let name = std::path::Path::new(argv.first().copied().unwrap_or(""))
     .file_name()
     .and_then(|s| s.to_str())
     .unwrap_or("md5sum");

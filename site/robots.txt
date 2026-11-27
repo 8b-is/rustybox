@@ -1,4 +1,6 @@
 User-agent: *
 Allow: /
+Allow: /llms.txt
+Allow: /.well-known/search
 
 Sitemap: https://rustybox.io/sitemap.xml

@@ -4,7 +4,41 @@
 //! or bare option clusters (`tar -czf a.tgz .` and `tar czf a.tgz .`).
 
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
+
+const IO_BUF_SIZE: usize = 64 * 1024;
+
+/// Direct fd-1 writer bypassing `StdoutLock`'s `LineWriter` for `-cf -` and `-tf`.
+struct RawStdout;
+
+impl Write for RawStdout {
+  #[inline]
+  fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+    #[cfg(unix)]
+    {
+      loop {
+        let n = unsafe { libc::write(libc::STDOUT_FILENO, buf.as_ptr().cast(), buf.len()) };
+        if n >= 0 {
+          return Ok(n as usize);
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+          continue;
+        }
+        return Err(err);
+      }
+    }
+    #[cfg(not(unix))]
+    {
+      io::stdout().write(buf)
+    }
+  }
+
+  #[inline]
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}
 
 #[derive(PartialEq)]
 enum Mode {
@@ -25,18 +59,18 @@ pub fn run(argv: &[&str]) -> i32 {
   let mut mode: Option<Mode> = None;
   let mut comp = Comp::None;
   let mut verbose = false;
-  let mut file: Option<String> = None;
-  let mut chdir: Option<String> = None;
-  let mut inputs: Vec<String> = Vec::new();
+  let mut file: Option<&str> = None;
+  let mut chdir: Option<&str> = None;
+  let mut inputs: Vec<&str> = Vec::new();
 
   let mut want: Option<char> = None; // pending arg for -f / -C
-  let mut it = argv.iter().skip(1).copied().peekable();
+  let mut it = argv.iter().skip(1).copied();
   let mut first = true;
   while let Some(a) = it.next() {
     if let Some(w) = want.take() {
       match w {
-        'f' => file = Some(a.to_string()),
-        'C' => chdir = Some(a.to_string()),
+        'f' => file = Some(a),
+        'C' => chdir = Some(a),
         _ => {}
       }
       continue;
@@ -60,7 +94,7 @@ pub fn run(argv: &[&str]) -> i32 {
         }
       }
     } else {
-      inputs.push(a.to_string());
+      inputs.push(a);
     }
   }
 
@@ -73,9 +107,9 @@ pub fn run(argv: &[&str]) -> i32 {
   };
 
   let res = match mode {
-    Mode::Create => create(&file, &chdir, &inputs, comp, verbose),
-    Mode::Extract => extract(&file, &chdir, comp, verbose),
-    Mode::List => list(&file, comp),
+    Mode::Create => create(file, chdir, &inputs, comp, verbose),
+    Mode::Extract => extract(file, chdir, comp, verbose),
+    Mode::List => list(file, comp),
   };
   match res {
     Ok(()) => 0,
@@ -125,18 +159,19 @@ fn unsupported() -> io::Error {
 }
 
 fn create(
-  file: &Option<String>,
-  chdir: &Option<String>,
-  inputs: &[String],
+  file: Option<&str>,
+  chdir: Option<&str>,
+  inputs: &[&str],
   comp: Comp,
   verbose: bool,
 ) -> io::Result<()> {
+  // Buffer archive writes in 64 KiB chunks instead of raw 512-byte tar blocks.
   let sink: Box<dyn Write> = match file {
-    Some(f) if f != "-" => Box::new(File::create(f)?),
-    _ => Box::new(io::stdout()),
+    Some(f) if f != "-" => Box::new(BufWriter::with_capacity(IO_BUF_SIZE, File::create(f)?)),
+    _ => Box::new(BufWriter::with_capacity(IO_BUF_SIZE, RawStdout)),
   };
   let mut builder = ::tar::Builder::new(wrap_writer(sink, comp)?);
-  let base = chdir.as_deref().unwrap_or(".");
+  let base = chdir.unwrap_or(".");
   for input in inputs {
     let path = std::path::Path::new(base).join(input);
     if verbose {
@@ -152,18 +187,13 @@ fn create(
   Ok(())
 }
 
-fn extract(
-  file: &Option<String>,
-  chdir: &Option<String>,
-  comp: Comp,
-  verbose: bool,
-) -> io::Result<()> {
+fn extract(file: Option<&str>, chdir: Option<&str>, comp: Comp, verbose: bool) -> io::Result<()> {
   let src: Box<dyn Read> = match file {
-    Some(f) if f != "-" => Box::new(File::open(f)?),
-    _ => Box::new(io::stdin()),
+    Some(f) if f != "-" => Box::new(BufReader::with_capacity(IO_BUF_SIZE, File::open(f)?)),
+    _ => Box::new(BufReader::with_capacity(IO_BUF_SIZE, io::stdin())),
   };
   let mut ar = ::tar::Archive::new(wrap_reader(src, comp)?);
-  let dest = chdir.as_deref().unwrap_or(".");
+  let dest = chdir.unwrap_or(".");
   for entry in ar.entries()? {
     let mut entry = entry?;
     if verbose {
@@ -174,17 +204,17 @@ fn extract(
   Ok(())
 }
 
-fn list(file: &Option<String>, comp: Comp) -> io::Result<()> {
+fn list(file: Option<&str>, comp: Comp) -> io::Result<()> {
   let src: Box<dyn Read> = match file {
-    Some(f) if f != "-" => Box::new(File::open(f)?),
-    _ => Box::new(io::stdin()),
+    Some(f) if f != "-" => Box::new(BufReader::with_capacity(IO_BUF_SIZE, File::open(f)?)),
+    _ => Box::new(BufReader::with_capacity(IO_BUF_SIZE, io::stdin())),
   };
   let mut ar = ::tar::Archive::new(wrap_reader(src, comp)?);
-  let stdout = io::stdout();
-  let mut out = stdout.lock();
+  let mut out = BufWriter::with_capacity(IO_BUF_SIZE, RawStdout);
   for entry in ar.entries()? {
     let entry = entry?;
     writeln!(out, "{}", entry.path()?.display())?;
   }
+  out.flush()?;
   Ok(())
 }

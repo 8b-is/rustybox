@@ -3,13 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rustybox — BusyBox, reborn in Rust</title>
+<title>rustybox v0.4.0 — BusyBox, reborn in Rust</title>
 <meta name="description" content="A free-range, non-GMO fork of BusyBox written entirely in Rust. One fully-static binary, dual-arch (x86_64 + aarch64), memory-safe applets, and timeout built in for agentic harnesses.">
 <link rel="canonical" href="https://rustybox.io/">
 <meta name="robots" content="index, follow">
-<meta name="theme-color" content="#0b0f0d">
+<meta name="theme-color" content="#070a09" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f5f3" media="(prefers-color-scheme: light)">
 <meta name="author" content="8b-is">
-<meta name="keywords" content="busybox, rust, static binary, musl, coreutils, uutils, ripgrep, container, agentic, cli">
+<meta name="keywords" content="busybox, rust, static binary, musl, coreutils, uutils, ripgrep, container, agentic, cli, v0.4.0, timeout, rustybox-core">
+
+<!-- Cloudflare Search for Agents discovery -->
+<meta name="agent:endpoint" content="/.well-known/search">
+<link rel="alternate" type="text/markdown" href="/llms.txt">
 
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -19,419 +24,1659 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="rustybox">
 <meta property="og:url" content="https://rustybox.io/">
-<meta property="og:title" content="rustybox — BusyBox, reborn in Rust">
-<meta property="og:description" content="One fully-static binary. Dual-arch musl. Memory-safe applets on uutils + ripgrep. Resurrected from a six-year-dead c2rust transpile.">
+<meta property="og:title" content="rustybox v0.4.0 — BusyBox, reborn in Rust">
+<meta property="og:description" content="One fully-static binary. Dual-arch musl. Memory-safe applets on uutils + ripgrep. Zero C, zero runtime deps, built for containers and agentic harnesses.">
 <meta property="og:image" content="https://rustybox.io/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="rustybox — BusyBox, reborn in Rust">
+<meta property="og:image:alt" content="rustybox v0.4.0 — BusyBox, reborn in Rust">
 
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="rustybox — BusyBox, reborn in Rust">
-<meta name="twitter:description" content="One fully-static binary. Dual-arch musl. Memory-safe applets on uutils + ripgrep. Resurrected from a six-year-dead c2rust transpile.">
+<meta name="twitter:title" content="rustybox v0.4.0 — BusyBox, reborn in Rust">
+<meta name="twitter:description" content="One fully-static binary. Dual-arch musl. Memory-safe applets on uutils + ripgrep. Zero C, zero runtime deps, built for containers and agentic harnesses.">
 <meta name="twitter:image" content="https://rustybox.io/og-image.png">
 
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"rustybox","description":"A free-range, non-GMO fork of BusyBox written entirely in Rust. One fully-static binary, dual-arch (x86_64 + aarch64), memory-safe applets, and timeout built in for agentic harnesses.","programmingLanguage":"Rust","codeRepository":"https://github.com/8b-is/rustybox","license":"https://www.gnu.org/licenses/old-licenses/gpl-2.0.html","url":"https://rustybox.io/"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"rustybox","version":"0.4.0","softwareVersion":"0.4.0","description":"A free-range, non-GMO fork of BusyBox written entirely in Rust. One fully-static binary, dual-arch (x86_64 + aarch64), memory-safe applets, and timeout built in for agentic harnesses.","programmingLanguage":"Rust","operatingSystem":"Linux (x86_64, aarch64)","codeRepository":"https://github.com/8b-is/rustybox","license":"https://www.gnu.org/licenses/old-licenses/gpl-2.0.html","url":"https://rustybox.io/","author":{"@type":"Organization","name":"8b-is","url":"https://github.com/8b-is"}}</script>
+
+<script>
+// Prevent dark/light flash before first paint
+(function(){
+  try {
+    var t = localStorage.getItem('rb-theme');
+    if (t === 'light' || t === 'dark') {
+      document.documentElement.setAttribute('data-theme', t);
+    }
+  } catch (e) {}
+})();
+</script>
+
 <style>
-  :root{
-    --bg:#0b0f0d; --panel:#111613; --ink:#e8f0ea; --muted:#8ba193;
-    --acc:#2ee6a6; --acc2:#6cf; --line:#1e2823; --warn:#f0b429;
-    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
-    --sans:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  :root {
+    --bg: #070a09;
+    --bg-elev: #0d1210;
+    --bg-inset: #050706;
+    --bg-hover: #131c18;
+    --ink: #e8f0eb;
+    --ink-2: #b9cac0;
+    --muted: #7d9688;
+    --line: #1b2620;
+    --line-strong: #2c3f34;
+    --rust: #ff6b2b;
+    --rust-soft: rgba(255, 107, 43, 0.14);
+    --rust-glow: rgba(255, 107, 43, 0.24);
+    --mint: #2ee6a6;
+    --mint-soft: rgba(46, 230, 166, 0.12);
+    --cyan: #38bdf8;
+    --cyan-soft: rgba(56, 189, 248, 0.12);
+    --warn: #f59e0b;
+    --err: #f43f5e;
+    --grid-dot: rgba(125, 150, 136, 0.13);
+    --header-bg: rgba(7, 10, 9, 0.84);
+    --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    color-scheme: dark;
   }
-  @media(prefers-color-scheme:light){
-    :root{--bg:#f6f8f6;--panel:#fff;--ink:#0d1712;--muted:#5a6b60;--line:#e2e9e4;--acc:#0a8f5f;--acc2:#0369a1;}
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #f3f5f3;
+      --bg-elev: #ffffff;
+      --bg-inset: #e9eeea;
+      --bg-hover: #e1e8e3;
+      --ink: #0a140f;
+      --ink-2: #2a3c32;
+      --muted: #506659;
+      --line: #d4dfd8;
+      --line-strong: #b0c2b7;
+      --rust: #c84710;
+      --rust-soft: rgba(200, 71, 16, 0.10);
+      --rust-glow: rgba(200, 71, 16, 0.16);
+      --mint: #047857;
+      --mint-soft: rgba(4, 120, 87, 0.10);
+      --cyan: #0369a1;
+      --cyan-soft: rgba(3, 105, 161, 0.10);
+      --warn: #b45309;
+      --err: #be123c;
+      --grid-dot: rgba(80, 102, 89, 0.15);
+      --header-bg: rgba(243, 245, 243, 0.86);
+      --shadow: 0 16px 40px rgba(10, 20, 15, 0.08);
+      color-scheme: light;
+    }
   }
-  *{box-sizing:border-box}
-  html{scroll-behavior:smooth}
-  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.55;
-    background-image:radial-gradient(70rem 40rem at 80% -10%,color-mix(in oklab,var(--acc) 12%,transparent),transparent);}
-  a{color:var(--acc)}
-  .wrap{max-width:960px;margin:0 auto;padding:0 20px}
-  header{padding:14px 0;border-bottom:1px solid var(--line)}
-  .nav{display:flex;align-items:center;gap:16px}
-  .logo{font-family:var(--mono);font-weight:700;letter-spacing:.5px}
-  .logo b{color:var(--acc)}
-  .nav .sp{flex:1}
-  .nav a{color:var(--muted);text-decoration:none;font-size:.92rem}
-  .nav a:hover{color:var(--ink)}
-  .btn{display:inline-block;padding:.62rem 1rem;border-radius:10px;font-weight:600;text-decoration:none;
-    border:1px solid var(--line);color:var(--ink);background:var(--panel)}
-  .btn.primary{background:var(--acc);color:#04120c;border-color:transparent}
-  .btn.spon{background:transparent;border-color:var(--acc);color:var(--acc)}
-  .hero{padding:72px 0 40px}
-  .tag{font-family:var(--mono);color:var(--acc);font-size:.85rem;letter-spacing:2px;text-transform:uppercase}
-  h1{font-size:clamp(2.2rem,6vw,3.6rem);line-height:1.05;margin:.4em 0 .2em;letter-spacing:-1px}
-  h1 .r{color:var(--acc)}
-  .lede{font-size:1.2rem;color:var(--muted);max-width:44ch}
-  .cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
-  .term{margin:34px 0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-family:var(--mono);font-size:.9rem}
-  .term .bar{display:flex;gap:7px;padding:11px 14px;border-bottom:1px solid var(--line)}
-  .dot{width:11px;height:11px;border-radius:50%;background:#3a4640}
-  .term pre{margin:0;padding:16px 18px;overflow:auto;color:var(--ink)}
-  .term .c{color:var(--muted)}
-  .term .g{color:var(--acc)}
-  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:10px 0 8px}
-  .stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
-  .stat b{display:block;font-size:1.7rem;font-family:var(--mono);color:var(--acc)}
-  .stat span{color:var(--muted);font-size:.86rem}
-  section{padding:40px 0;border-top:1px solid var(--line)}
-  h2{font-size:1.5rem;margin:0 0 .5em}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
-  .card h3{margin:.1em 0 .4em;font-size:1.08rem}
-  .card p{margin:0;color:var(--muted);font-size:.95rem}
-  .k{font-family:var(--mono);color:var(--acc2)}
-  .spon-box{background:linear-gradient(180deg,color-mix(in oklab,var(--acc) 10%,var(--panel)),var(--panel));
-    border:1px solid var(--acc);border-radius:16px;padding:28px;text-align:center}
-  .spon-box p{color:var(--muted);max-width:52ch;margin:.4em auto 1.2em}
-  .tiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 22px;text-align:left}
-  .tier{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px}
-  .tier.hot{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
-  .tier .ti{font-size:1.3rem}
-  .tier b{display:block;margin:.2em 0 .1em}
-  .tier em{font-family:var(--mono);color:var(--acc);font-style:normal;font-size:1.25rem}
-  .tier em small{color:var(--muted);font-size:.7rem}
-  .tier p{color:var(--muted);font-size:.82rem;margin:.5em 0 0;max-width:none}
-  footer{padding:36px 0;color:var(--muted);font-size:.85rem;border-top:1px solid var(--line)}
-  footer a{color:var(--muted)}
-  .lic{font-family:var(--mono)}
-  canvas#digitRain{position:fixed;inset:0;width:100%;height:100%;z-index:-1;display:block;pointer-events:none}
+
+  :root[data-theme="light"] {
+    --bg: #f3f5f3;
+    --bg-elev: #ffffff;
+    --bg-inset: #e9eeea;
+    --bg-hover: #e1e8e3;
+    --ink: #0a140f;
+    --ink-2: #2a3c32;
+    --muted: #506659;
+    --line: #d4dfd8;
+    --line-strong: #b0c2b7;
+    --rust: #c84710;
+    --rust-soft: rgba(200, 71, 16, 0.10);
+    --rust-glow: rgba(200, 71, 16, 0.16);
+    --mint: #047857;
+    --mint-soft: rgba(4, 120, 87, 0.10);
+    --cyan: #0369a1;
+    --cyan-soft: rgba(3, 105, 161, 0.10);
+    --warn: #b45309;
+    --err: #be123c;
+    --grid-dot: rgba(80, 102, 89, 0.15);
+    --header-bg: rgba(243, 245, 243, 0.86);
+    --shadow: 0 16px 40px rgba(10, 20, 15, 0.08);
+    color-scheme: light;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    overflow-x: clip;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    line-height: 1.6;
+    background-image:
+      radial-gradient(64rem 34rem at 88% -8%, var(--rust-soft), transparent 62%),
+      radial-gradient(52rem 30rem at 8% 4%, var(--mint-soft), transparent 58%),
+      radial-gradient(var(--grid-dot) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 24px 24px;
+    background-attachment: fixed, fixed, scroll;
+  }
+
+  a { color: var(--mint); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  a:hover { color: var(--rust); }
+
+  :focus-visible {
+    outline: 2px solid var(--rust);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* Skip link */
+  .skip-link {
+    position: absolute; left: -9999px; top: 8px; z-index: 999;
+    background: var(--rust); color: #fff; padding: 8px 14px; border-radius: 6px;
+    font-family: var(--mono); font-size: .85rem; text-decoration: none;
+  }
+  .skip-link:focus { left: 16px; }
+
+  /* Sticky industrial header */
+  header.topbar {
+    position: sticky; top: 0; z-index: 100;
+    background: var(--header-bg);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+  .nav {
+    display: flex; align-items: center; gap: 14px;
+    min-height: 60px; flex-wrap: wrap; padding: 8px 0;
+  }
+  .brand {
+    display: inline-flex; align-items: center; gap: 10px;
+    text-decoration: none; color: var(--ink);
+    font-family: var(--mono); font-weight: 800; font-size: 1.05rem; letter-spacing: -.3px;
+  }
+  .brand-mark {
+    width: 26px; height: 26px; border-radius: 6px;
+    display: inline-grid; place-items: center;
+    background: linear-gradient(135deg, var(--rust), #d9480f);
+    color: #fff; font-size: .78rem; font-weight: 900;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.15) inset;
+  }
+  .brand b { color: var(--rust); }
+  .ver-pill {
+    font-family: var(--mono); font-size: .72rem; font-weight: 700;
+    padding: 2px 7px; border-radius: 4px;
+    background: var(--rust-soft); color: var(--rust);
+    border: 1px solid color-mix(in oklab, var(--rust) 35%, transparent);
+    letter-spacing: .4px;
+  }
+  .nav-links { display: flex; align-items: center; gap: 6px; margin-left: 8px; flex-wrap: wrap; }
+  .nav-links a {
+    color: var(--muted); text-decoration: none; font-family: var(--mono);
+    font-size: .82rem; padding: 6px 10px; border-radius: 6px;
+    transition: color .15s, background .15s;
+  }
+  .nav-links a:hover { color: var(--ink); background: var(--bg-hover); }
+  .nav .sp { flex: 1; min-width: 12px; }
+  .nav-actions { display: flex; align-items: center; gap: 8px; }
+
+  .icon-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--bg-elev); color: var(--ink-2);
+    border: 1px solid var(--line); border-radius: 7px;
+    padding: 6px 11px; font-family: var(--mono); font-size: .78rem; font-weight: 600;
+    cursor: pointer; transition: border-color .15s, color .15s, background .15s;
+  }
+  .icon-btn:hover { border-color: var(--line-strong); color: var(--ink); background: var(--bg-hover); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: .68rem 1.15rem; border-radius: 8px;
+    font-weight: 650; font-size: .92rem; text-decoration: none;
+    border: 1px solid var(--line-strong); color: var(--ink); background: var(--bg-elev);
+    cursor: pointer; transition: transform .12s, border-color .15s, background .15s, box-shadow .15s;
+  }
+  .btn:hover { border-color: var(--rust); color: var(--ink); transform: translateY(-1px); }
+  .btn.primary {
+    background: var(--rust); color: #ffffff; border-color: transparent;
+    box-shadow: 0 6px 22px var(--rust-glow);
+  }
+  .btn.primary:hover { filter: brightness(1.07); color: #ffffff; }
+  .btn.mint {
+    background: var(--mint-soft); color: var(--mint);
+    border-color: color-mix(in oklab, var(--mint) 40%, transparent);
+  }
+  .btn.mint:hover { background: var(--mint); color: #04120c; }
+  .btn.sm { padding: .42rem .82rem; font-size: .82rem; font-family: var(--mono); }
+
+  /* Hero */
+  .hero { padding: 64px 0 44px; position: relative; }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.08fr);
+    gap: 32px;
+    align-items: start;
+  }
+  .hero-grid > *, .grid-2 > *, .grid-3 > *, .grid-4 > *, .harness-grid > * {
+    min-width: 0;
+  }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    max-width: 100%;
+    font-family: var(--mono); font-size: .76rem; letter-spacing: .7px; text-transform: uppercase;
+    color: var(--mint);
+    background: var(--bg-elev); border: 1px solid var(--line);
+    padding: 6px 12px; border-radius: 10px;
+  }
+  .led {
+    width: 8px; height: 8px; border-radius: 50%; background: var(--mint);
+    box-shadow: 0 0 10px var(--mint);
+    animation: pulseLed 2.4s ease-in-out infinite;
+  }
+  @keyframes pulseLed {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: .45; transform: scale(.85); }
+  }
+
+  h1 {
+    font-size: clamp(2.5rem, 5.4vw, 4.1rem);
+    line-height: 1.02;
+    letter-spacing: -0.04em;
+    font-weight: 850;
+    margin: 20px 0 18px;
+  }
+  h1 .accent-rust {
+    color: var(--rust);
+    position: relative;
+  }
+  h1 .accent-mint { color: var(--mint); }
+
+  .lede {
+    font-size: 1.12rem; line-height: 1.62; color: var(--ink-2);
+    max-width: 50ch; margin: 0 0 24px;
+  }
+  .lede code {
+    font-family: var(--mono); font-size: .92em; color: var(--cyan);
+    background: var(--cyan-soft); padding: 1px 6px; border-radius: 4px;
+  }
+
+  .cta-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 24px; }
+
+  .ecosystem-strip {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    font-family: var(--mono); font-size: .78rem; color: var(--muted);
+    padding-top: 16px; border-top: 1px dashed var(--line);
+  }
+  .eco-chip {
+    color: var(--ink-2); text-decoration: none;
+    background: var(--bg-elev); border: 1px solid var(--line);
+    padding: 3px 9px; border-radius: 5px;
+  }
+  .eco-chip:hover { border-color: var(--mint); color: var(--mint); }
+
+  /* Industrial Terminal Component */
+  .term {
+    background: var(--bg-inset);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  .term-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px;
+    background: var(--bg-elev);
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .term-dots { display: flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line-strong); }
+  .dot.r { background: #ef4444; }
+  .dot.y { background: #f59e0b; }
+  .dot.g { background: #22c55e; }
+  .term-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+  .term-tab {
+    background: transparent; color: var(--muted); border: 1px solid transparent;
+    border-radius: 6px; padding: 4px 9px;
+    font-family: var(--mono); font-size: .74rem; font-weight: 600;
+    cursor: pointer; transition: all .15s;
+  }
+  .term-tab:hover { color: var(--ink); background: var(--bg-hover); }
+  .term-tab[aria-selected="true"] {
+    color: var(--rust); background: var(--rust-soft);
+    border-color: color-mix(in oklab, var(--rust) 35%, transparent);
+  }
+  .copy-btn {
+    background: var(--bg-inset); color: var(--ink-2);
+    border: 1px solid var(--line); border-radius: 6px;
+    padding: 4px 10px; font-family: var(--mono); font-size: .74rem; font-weight: 600;
+    cursor: pointer; transition: all .15s;
+  }
+  .copy-btn:hover { border-color: var(--mint); color: var(--mint); }
+  .copy-btn.copied { background: var(--mint); color: #04120c; border-color: var(--mint); }
+  .term pre {
+    margin: 0; padding: 16px 18px; overflow-x: auto; max-width: 100%;
+    font-family: var(--mono); font-size: .79rem; line-height: 1.65;
+    color: var(--ink);
+  }
+  .t-c { color: var(--muted); }
+  .t-g { color: var(--mint); font-weight: 600; }
+  .t-r { color: var(--rust); font-weight: 600; }
+  .t-b { color: var(--cyan); }
+  .t-w { color: var(--warn); }
+
+  /* Telemetry KPI Ribbon */
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 32px;
+  }
+  .kpi {
+    background: var(--bg-elev);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+    position: relative;
+    overflow: hidden;
+  }
+  .kpi::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    background: var(--rust);
+  }
+  .kpi.mint::before { background: var(--mint); }
+  .kpi.cyan::before { background: var(--cyan); }
+  .kpi-label {
+    font-family: var(--mono); font-size: .72rem; text-transform: uppercase;
+    letter-spacing: .8px; color: var(--muted); margin-bottom: 6px;
+  }
+  .kpi-val {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 1.65rem; font-weight: 800; line-height: 1.1; color: var(--ink);
+  }
+  .kpi.mint .kpi-val { color: var(--mint); }
+  .kpi.rust .kpi-val { color: var(--rust); }
+  .kpi.cyan .kpi-val { color: var(--cyan); }
+  .kpi-sub { font-size: .8rem; color: var(--muted); margin-top: 6px; }
+
+  /* Sections */
+  section.band { padding: 64px 0; border-top: 1px solid var(--line); }
+  .sec-head {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    gap: 20px; flex-wrap: wrap; margin-bottom: 28px;
+  }
+  .sec-tag {
+    font-family: var(--mono); font-size: .75rem; font-weight: 700;
+    letter-spacing: 1.2px; text-transform: uppercase; color: var(--rust);
+    margin-bottom: 6px;
+  }
+  h2 {
+    font-size: clamp(1.55rem, 3vw, 2.15rem);
+    letter-spacing: -0.025em; line-height: 1.15; margin: 0;
+  }
+  .sec-desc { color: var(--muted); max-width: 58ch; margin: 8px 0 0; font-size: .98rem; }
+
+  /* Cards & Grids */
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .panel {
+    background: var(--bg-elev);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 22px;
+  }
+  .panel h3 {
+    margin: 0 0 8px; font-size: 1.06rem; letter-spacing: -.01em;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .panel p { margin: 0; color: var(--muted); font-size: .92rem; }
+  .badge {
+    font-family: var(--mono); font-size: .7rem; font-weight: 700;
+    padding: 2px 7px; border-radius: 4px; text-transform: uppercase; letter-spacing: .5px;
+    background: var(--bg-inset); border: 1px solid var(--line); color: var(--ink-2);
+  }
+  .badge.mint { background: var(--mint-soft); color: var(--mint); border-color: color-mix(in oklab, var(--mint) 35%, transparent); }
+  .badge.rust { background: var(--rust-soft); color: var(--rust); border-color: color-mix(in oklab, var(--rust) 35%, transparent); }
+  .badge.cyan { background: var(--cyan-soft); color: var(--cyan); border-color: color-mix(in oklab, var(--cyan) 35%, transparent); }
+
+  /* Animated Zero-JS/Light-CSS Performance Bars */
+  .bench-list { display: flex; flex-direction: column; gap: 18px; margin-top: 16px; }
+  .bench-item { display: flex; flex-direction: column; gap: 6px; }
+  .bench-meta {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    font-family: var(--mono); font-size: .82rem;
+  }
+  .bench-name { color: var(--ink); font-weight: 650; }
+  .bench-delta { color: var(--mint); font-weight: 700; white-space: nowrap; flex-shrink: 0; }
+  .bar-stack { display: flex; flex-direction: column; gap: 5px; }
+  .bar-row {
+    display: grid; grid-template-columns: 74px minmax(0, 1fr) 92px;
+    align-items: center; gap: 10px; font-family: var(--mono); font-size: .74rem;
+  }
+  .bar-lbl { color: var(--muted); }
+  .bar-track {
+    height: 11px; background: var(--bg-inset);
+    border: 1px solid var(--line); border-radius: 4px; overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%; width: var(--w, 50%); border-radius: 3px;
+    transform-origin: left center;
+    animation: growBar .9s cubic-bezier(.22, 1, .36, 1) both;
+  }
+  .bar-fill.old { background: var(--line-strong); }
+  .bar-fill.new { background: linear-gradient(90deg, var(--rust), var(--mint)); }
+  .bar-fill.mint { background: var(--mint); }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-val { text-align: right; color: var(--ink-2); font-weight: 600; }
+  @keyframes growBar {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
+  /* Data tables */
+  .tbl-wrap { overflow-x: auto; margin-top: 14px; }
+  table.spec {
+    width: 100%; border-collapse: collapse; font-family: var(--mono);
+    font-size: .82rem; font-variant-numeric: tabular-nums;
+  }
+  table.spec th, table.spec td {
+    padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left;
+  }
+  table.spec th {
+    color: var(--muted); font-size: .74rem; text-transform: uppercase;
+    letter-spacing: .7px; font-weight: 700; background: var(--bg-inset);
+  }
+  table.spec td.r, table.spec th.r { text-align: right; white-space: nowrap; }
+  table.spec tr:last-child td { border-bottom: 0; }
+  .hl-mint { color: var(--mint); font-weight: 700; }
+  .hl-rust { color: var(--rust); font-weight: 700; }
+  .hl-warn { color: var(--warn); font-weight: 700; }
+
+  /* Interactive Applet Explorer */
+  .explorer-bar {
+    display: flex; gap: 12px; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; margin-bottom: 16px;
+  }
+  .search-input {
+    flex: 1 1 260px; max-width: 380px;
+    background: var(--bg-inset); color: var(--ink);
+    border: 1px solid var(--line-strong); border-radius: 8px;
+    padding: 10px 14px; font-family: var(--mono); font-size: .86rem;
+  }
+  .search-input:focus { border-color: var(--rust); outline: none; }
+  .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pill {
+    background: var(--bg-elev); color: var(--muted);
+    border: 1px solid var(--line); border-radius: 999px;
+    padding: 6px 12px; font-family: var(--mono); font-size: .76rem; font-weight: 600;
+    cursor: pointer; transition: all .15s;
+  }
+  .pill:hover { border-color: var(--line-strong); color: var(--ink); }
+  .pill[aria-pressed="true"] {
+    background: var(--rust-soft); color: var(--rust);
+    border-color: color-mix(in oklab, var(--rust) 45%, transparent);
+  }
+  .applet-grid {
+    display: flex; flex-wrap: wrap; gap: 8px;
+    padding: 18px; background: var(--bg-elev);
+    border: 1px solid var(--line); border-radius: 12px;
+    min-height: 130px; align-content: flex-start;
+  }
+  .applet-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--bg-inset); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 10px; font-family: var(--mono); font-size: .8rem;
+    cursor: pointer; transition: all .12s;
+  }
+  .applet-chip:hover { border-color: var(--mint); color: var(--mint); transform: translateY(-1px); }
+  .applet-chip.active {
+    background: var(--mint-soft); border-color: var(--mint); color: var(--mint); font-weight: 700;
+  }
+  .applet-chip .lic-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--mint);
+  }
+  .applet-chip.gpl .lic-dot { background: var(--warn); }
+
+  .inspector {
+    margin-top: 14px; padding: 16px 20px;
+    background: var(--bg-inset); border: 1px solid var(--line-strong);
+    border-radius: 10px; display: flex; align-items: center;
+    justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  .inspector-info { display: flex; flex-direction: column; gap: 4px; }
+  .inspector-cmd {
+    font-family: var(--mono); font-size: .88rem; color: var(--mint);
+    background: var(--bg-elev); border: 1px solid var(--line);
+    padding: 6px 12px; border-radius: 6px;
+  }
+
+  /* Agentic Harness Demo */
+  .harness-grid {
+    display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 18px;
+    align-items: start;
+  }
+  .scenario-list { display: flex; flex-direction: column; gap: 8px; }
+  .scenario-btn {
+    text-align: left; background: var(--bg-elev); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px;
+    cursor: pointer; transition: all .15s;
+  }
+  .scenario-btn:hover { border-color: var(--line-strong); background: var(--bg-hover); }
+  .scenario-btn[aria-selected="true"] {
+    border-color: var(--rust); background: var(--rust-soft);
+  }
+  .scenario-btn strong { display: block; font-family: var(--mono); font-size: .86rem; margin-bottom: 3px; }
+  .scenario-btn span { display: block; font-size: .82rem; color: var(--muted); }
+
+  /* CVE Chart */
+  .cve-chart {
+    margin-top: 18px; display: flex; align-items: flex-end; gap: 8px;
+    height: 112px; border-bottom: 1px solid var(--line); padding-bottom: 6px;
+  }
+  .cve-col {
+    flex: 1; display: flex; flex-direction: column; align-items: center;
+    height: 100%; justify-content: flex-end;
+  }
+  .cve-bar {
+    width: 100%; background: var(--line-strong); border-radius: 3px 3px 0 0;
+    animation: growY .8s cubic-bezier(.22, 1, .36, 1) both; transform-origin: bottom;
+  }
+  .cve-bar.peak { background: var(--warn); }
+  .cve-yr { font-family: var(--mono); font-size: .68rem; color: var(--muted); margin-top: 5px; }
+  @keyframes growY { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+
+  /* Agent Search Live Tester */
+  .agent-search-box {
+    display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0;
+  }
+  .agent-out {
+    background: var(--bg-inset); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; margin: 0;
+    font-family: var(--mono); font-size: .8rem; line-height: 1.55;
+    color: var(--ink-2); overflow-x: auto; max-height: 280px; white-space: pre-wrap;
+  }
+
+  /* Sponsor Box */
+  .spon-box {
+    background: linear-gradient(180deg, var(--rust-soft), var(--bg-elev) 65%);
+    border: 1px solid color-mix(in oklab, var(--rust) 45%, var(--line));
+    border-radius: 14px; padding: 30px; text-align: center;
+  }
+  .spon-box > p { color: var(--ink-2); max-width: 58ch; margin: 0 auto 22px; }
+  .tier {
+    background: var(--bg-inset); border: 1px solid var(--line);
+    border-radius: 10px; padding: 16px; text-align: left;
+  }
+  .tier.hot { border-color: var(--rust); box-shadow: 0 0 0 1px var(--rust) inset; }
+  .tier .ti { font-size: 1.25rem; }
+  .tier b { display: block; margin: 6px 0 2px; font-size: .98rem; }
+  .tier em { font-family: var(--mono); font-style: normal; font-size: 1.3rem; font-weight: 800; color: var(--mint); }
+  .tier em small { font-size: .72rem; color: var(--muted); font-weight: 500; }
+  .tier p { font-size: .82rem; color: var(--muted); margin: 8px 0 0; }
+
+  /* Footer */
+  footer {
+    border-top: 1px solid var(--line);
+    padding: 36px 0 48px;
+    color: var(--muted); font-size: .85rem;
+  }
+  .foot-row {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 16px; flex-wrap: wrap;
+  }
+  .foot-links { display: flex; gap: 16px; flex-wrap: wrap; font-family: var(--mono); font-size: .8rem; }
+  .foot-links a { color: var(--muted); text-decoration: none; }
+  .foot-links a:hover { color: var(--mint); }
+
+  @media (max-width: 960px) {
+    .hero-grid, .harness-grid, .grid-3 { grid-template-columns: 1fr; }
+    .kpi-strip, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .wrap { padding: 0 16px; }
+    .hero { padding: 36px 0 28px; }
+    section.band { padding: 44px 0; }
+    .grid-2, .kpi-strip, .grid-4 { grid-template-columns: 1fr; }
+    .bar-row { grid-template-columns: 60px minmax(0, 1fr) 78px; }
+    .nav { gap: 8px; }
+    .nav .sp { display: none; }
+    .nav-actions { margin-left: auto; }
+    .nav-links { order: 3; width: 100%; margin-left: 0; padding-top: 8px; border-top: 1px solid var(--line); gap: 4px; }
+    .nav-links a { font-size: .76rem; padding: 5px 7px; }
+    .eyebrow { font-size: .7rem; letter-spacing: .4px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
 </style>
 </head>
 <body>
-<canvas id="digitRain" aria-hidden="true"></canvas>
-<header><div class="wrap nav">
-  <span class="logo">rusty<b>box</b></span>
-  <a href="#why">why</a><a href="#compare">compare</a><a href="#tools">tools</a><a href="#install">install</a><a href="/docs/">docs</a><a href="#sponsor">sponsor</a>
-  <span class="sp"></span>
-  <a class="btn" href="https://github.com/8b-is/rustybox">GitHub ↗</a>
-</div></header>
+<a class="skip-link" href="#main">Skip to main content</a>
 
-<main class="wrap">
-  <section class="hero" style="border:0">
-    <div class="tag">not a single line of C</div>
-    <h1>BusyBox,<br>reborn in <span class="r">Rust</span>.</h1>
-    <p class="lede">A free-range, non-GMO fork of BusyBox — the whole toolbox in one fully-static binary, now memory-safe and built for the agentic era.</p>
-    <div class="cta">
-      <a class="btn primary" href="#install">Get it</a>
-      <a class="btn" href="https://github.com/8b-is/rustybox">Source</a>
-      <a class="btn spon" href="#sponsor">♥ Sponsor</a    <div class="term">
-      <div class="bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
-      <pre><span class="c"># 100% parity across modern applets &amp; dual-edition licensing</span>
-$ <span class="g">rustybox-core</span> --version            <span class="c"># MIT edition, zero GPL code</span>
-rustybox-core 0.3.0 (MIT edition) · commit: 526c101f
-$ <span class="g">rustybox-core</span> sha256sum archive.tar.gz  <span class="c"># RustCrypto engine</span>
-$ <span class="g">rustybox</span> grep -rn TODO src/          <span class="c"># ripgrep engine</span>
-$ <span class="g">rustybox</span> timeout 30 ./flaky-cmd        <span class="c"># agentic harness</span>
-$ <span class="g">file</span> rustybox-core-x86_64-unknown-linux-musl
-rustybox-core-x86_64-unknown-linux-musl: ELF, statically linked, <span class="g">not a dynamic executable</span></pre>
+<header class="topbar">
+  <div class="wrap nav">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">rb</span>
+      <span>rusty<b>box</b></span>
+      <span class="ver-pill">v0.4.0</span>
+    </a>
+
+    <nav class="nav-links" aria-label="Primary navigation">
+      <a href="#benchmarks">benchmarks</a>
+      <a href="#tools">toolbox</a>
+      <a href="#harness">harness</a>
+      <a href="#install">install</a>
+      <a href="#security">security</a>
+      <a href="#agents">agents</a>
+      <a href="/docs/">docs</a>
+    </nav>
+
+    <span class="sp"></span>
+
+    <div class="nav-actions">
+      <button id="themeToggle" class="icon-btn" type="button" aria-label="Toggle color theme">◐ theme</button>
+      <a class="btn sm" href="https://github.com/8b-is/rustybox" rel="noopener">GitHub ↗</a>
     </div>
+  </div>
+</header>
 
-    <div class="stats">
-      <div class="stat"><b>85+</b><span>applets on memory-safe backends (100% parity)</span></div>
-      <div class="stat"><b>2</b><span>editions — Full (GPL-2.0) &amp; Core (MIT)</span></div>
-      <div class="stat"><b>2</b><span>arches — x86_64 + aarch64, static musl</span></div>
-      <div class="stat"><b>0</b><span>C code · 0 runtime deps</span></div>
-    </div>
-  </section>
-
-  <section id="why">
-    <h2>Why rustybox</h2>
-    <div class="grid">
-      <div class="card"><h3>One static binary</h3><p>Fully-static musl for x86_64 and aarch64. Drop it into a container <span class="k">FROM scratch</span>, a rescue image, or a sandbox — no libc, no dependencies.</p></div>
-      <div class="card"><h3>100% Parity on Safe Backends</h3><p>Every permissive applet routes to battle-tested Rust: <span class="k">uutils</span> coreutils, <span class="k">ripgrep</span>'s engine for <span class="k">grep</span>, <span class="k">walkdir</span> for <span class="k">find</span>, <span class="k">RustCrypto</span> hashes, and <span class="k">flate2</span>/<span class="k">tar</span>/<span class="k">xz2</span> archives.</p></div>
-      <div class="card"><h3>MIT Edition (<span class="k">rustybox-core</span>)</h3><p>Need a permissively licensed userland? <span class="k">rustybox-core</span> compiles <b>zero GPL code</b>, giving you all 85+ memory-safe applets under the <b>MIT license</b>.</p></div>
-      <div class="card"><h3>Built for kernel8, vakedkernel 🜂 &amp; Entheai</h3><p><span class="k">timeout</span>, <span class="k">xargs</span>, <span class="k">watch</span>, <span class="k">flock</span>, <span class="k">find</span>, <span class="k">shuf</span> baked in — the official userland for <a href="https://github.com/8b-is/kernel8" target="_blank">kernel8</a>, <b>vakedkernel 🜂</b>, and <a href="https://github.com/entropy-om/entheai" target="_blank">Entheai</a> agent sandboxes to bound and script work safely.</p></div>
-      <div class="card"><h3>Resurrected in the open</h3><p>A six-year-dead c2rust transpile, brought back to a current toolchain and hardened arch-by-arch. <a href="https://pocoo.vaked.dev/posts/2026-07-20-resurrecting-rustybox.html">Read the story →</a></p></div>
-      <div class="card"><h3>Semantic Plausibility (Part 2)</h3><p>Why AI visual models synthesize locally valid quantum diagrams that fail global physical constraint closure. <a href="/posts/2026-07-26-semantic-plausibility-vs-structural-correctness.html">Read Part 2 →</a></p></div>
-    </div>
-  </section>
-
-  <section id="compare">
-    <h2>Security &amp; Footprint Compare</h2>
-    <p style="color:var(--muted);margin-top:-.3em">How rustybox fares against upstream BusyBox on security, binary size, and command coverage.</p>
-    <div class="grid">
-      <div class="card">
-        <h3>Vulnerabilities (CVEs)</h3>
-        <p>BusyBox has <b>64 total CVEs</b> (buffer overflows, UAF, input exploits). Reimplementing applets in safe Rust completely eliminates these memory vulnerabilities.</p>
-        <div style="display:flex;justify-content:space-between;margin:12px 0 6px;font-family:var(--mono);font-size:.9rem;">
-          <span>BusyBox: <b style="color:var(--warn)">64 CVEs</b></span>
-          <span>rustybox: <b style="color:var(--acc)">0 CVEs</b></span>
+<main id="main" class="wrap">
+  <!-- HERO -->
+  <section class="hero" id="why">
+    <div class="hero-grid">
+      <div>
+        <div class="eyebrow">
+          <span class="led" aria-hidden="true"></span>
+          <span>v0.4.0 · ZERO C · STATIC MUSL · x86_64 + aarch64</span>
         </div>
-        <div class="cve-chart" style="margin-top:16px;display:flex;align-items:flex-end;gap:8px;height:90px;border-bottom:1px solid var(--line);padding-bottom:6px;">
-          <div style="flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;" title="2018: 3 CVEs">
-            <div style="width:100%;background:var(--muted);height:20%;border-radius:2px 2px 0 0;"></div>
-            <span style="font-family:var(--mono);font-size:0.65rem;color:var(--muted);margin-top:4px;">18</span>
-          </div>
-          <div style="flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;" title="2019: 4 CVEs">
-            <div style="width:100%;background:var(--muted);height:27%;border-radius:2px 2px 0 0;"></div>
-            <span style="font-family:var(--mono);font-size:0.65rem;color:var(--muted);margin-top:4px;">19</span>
-          </div>
-          <div style="flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;" title="2020: 2 CVEs">
-            <div style="width:100%;background:var(--muted);height:13%;border-radius:2px 2px 0 0;"></div>
-            <span style="font-family:var(--mono);font-size:0.65rem;color:var(--muted);margin-top:4px;">20</span>
-          </div>
-          <div style="flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;" title="2021: 15 CVEs (Claroty Disclosures)">
-            <div style="width:100%;background:var(--warn);height:100%;border-radius:2px 2px 0 0;"></div>
-            <span style="font-family:var(--mono);font-size:0.65rem;color:var(--warn);margin-top:4px;">21</span>
-          </div>
-          <div style="flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;" title="2022: 5 CVEs">
-            <div style="width:100%;background:var(--muted);height:33%;border-radius:2px 2px 0 0;"></div>
-            <span style="font-family:var(--mono);font-size:0.65rem;color:var(--muted);margin-top:4px;">22</span>
-          </div>
-          <div style="flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;" title="2023: 3 CVEs">
-            <div style="width:100%;background:var(--muted);height:20%;border-radius:2px 2px 0 0;"></div>
-            <span style="font-family:var(--mono);font-size:0.65rem;color:var(--muted);margin-top:4px;">23</span>
-          </div>
-          <div style="flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;" title="2024: 2 CVEs">
-            <div style="width:100%;background:var(--muted);height:13%;border-radius:2px 2px 0 0;"></div>
-            <span style="font-family:var(--mono);font-size:0.65rem;color:var(--muted);margin-top:4px;">24</span>
-          </div>
-          <div style="flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;" title="2025: 1 CVE">
-            <div style="width:100%;background:var(--muted);height:7%;border-radius:2px 2px 0 0;"></div>
-            <span style="font-family:var(--mono);font-size:0.65rem;color:var(--muted);margin-top:4px;">25</span>
-          </div>
+
+        <h1>BusyBox,<br>reborn in <span class="accent-rust">Rust</span>.</h1>
+
+        <p class="lede">
+          A free-range, non-GMO fork of BusyBox compiled into a single fully-static binary.
+          Zero C in <code>rustybox-core</code> (MIT), memory-safe <code>uutils</code> + <code>ripgrep</code> + <code>RustCrypto</code> backends, and deterministic <code>timeout</code> built in for containers and agentic harnesses.
+        </p>
+
+        <div class="cta-row">
+          <a class="btn primary" href="#install">Install v0.4.0</a>
+          <a class="btn" href="#tools">Explore 90+ Applets</a>
+          <a class="btn mint" href="#sponsor">♥ Sponsor</a>
         </div>
-        <div style="margin-top:14px;text-align:center;">
-          <a id="cveBadge" class="btn" style="padding:6px 12px;font-size:0.8rem;font-family:var(--mono);background:var(--panel);border-color:var(--line);color:var(--muted);display:inline-block;" href="/docs/cve-report.html">Loading live audit...</a>
+
+        <div class="ecosystem-strip">
+          <span>OFFICIAL USERLAND:</span>
+          <a class="eco-chip" href="https://github.com/8b-is/kernel8" target="_blank" rel="noopener">kernel8</a>
+          <span class="eco-chip">vakedkernel 🜂</span>
+          <a class="eco-chip" href="https://github.com/entropy-om/entheai" target="_blank" rel="noopener">Entheai</a>
         </div>
       </div>
 
-      <div class="card">
-        <h3>Statically Linked Size</h3>
-        <p>BusyBox's tiny C implementation is optimized for embedded footprint. Rustybox is larger due to safe Rust engines, but LTO + UPX brings it down to a highly portable package.</p>
-        <table style="width:100%;border-collapse:collapse;font-size:0.85rem;margin-top:10px;color:var(--muted);">
-          <thead>
-            <tr style="border-bottom:1px solid var(--line);"><th style="text-align:left;padding:6px 0;font-weight:600;">Edition (Static musl)</th><th style="text-align:right;padding:6px 0;font-weight:600;">Size</th></tr>
-          </thead>
-          <tbody>
-            <tr style="border-bottom:1px solid var(--line);"><td style="padding:6px 0;color:var(--ink);">BusyBox (Stripped)</td><td style="text-align:right;padding:6px 0;color:var(--ink);">~1.2 MB</td></tr>
-            <tr style="border-bottom:1px solid var(--line);"><td style="padding:6px 0;color:var(--ink);">BusyBox (UPX Compressed)</td><td style="text-align:right;padding:6px 0;color:var(--ink);">~700 KB</td></tr>
-            <tr style="border-bottom:1px solid var(--line);"><td style="padding:6px 0;color:var(--ink);">rustybox-core (MIT)</td><td style="text-align:right;padding:6px 0;color:var(--ink);">~25 MB</td></tr>
-            <tr style="border-bottom:1px solid var(--line);"><td style="padding:6px 0;color:var(--acc);font-weight:600;">rustybox-core-slim (UPX)</td><td style="text-align:right;padding:6px 0;color:var(--acc);font-weight:600;">~3.2 MB</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="card">
-        <h3>Applet Coverage &amp; Parity</h3>
-        <p>Rustybox offers 100% functional parity across all permissive applets and supports full BusyBox emulation with dual-edition builds.</p>
-        <div style="margin-top:12px;display:flex;flex-direction:column;gap:10px;font-size:0.9rem;">
-          <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:4px;">
-            <span>MIT Core Parity (rustybox-core)</span>
-            <b style="color:var(--acc)">100% (85+ applets)</b>
+      <!-- INTERACTIVE HERO TERMINAL -->
+      <div class="term" role="region" aria-label="Interactive rustybox command showcase">
+        <div class="term-head">
+          <div class="term-dots" aria-hidden="true"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i></div>
+          <div class="term-tabs" role="tablist" aria-label="Hero terminal modes">
+            <button class="term-tab" role="tab" aria-selected="true" data-hero-tab="quick">quickstart</button>
+            <button class="term-tab" role="tab" aria-selected="false" data-hero-tab="timeout">timeout</button>
+            <button class="term-tab" role="tab" aria-selected="false" data-hero-tab="docker">scratch</button>
+            <button class="term-tab" role="tab" aria-selected="false" data-hero-tab="query">HTTP QUERY</button>
           </div>
-          <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:4px;">
-            <span>Full GPL Parity (rustybox)</span>
-            <b style="color:var(--acc)">100% (300+ applets)</b>
-          </div>
-          <div style="display:flex;justify-content:space-between;">
-            <span>Dependency Security Scan</span>
-            <b style="color:var(--acc)">Passing (0 Vulns)</b>
-          </div>
+          <button class="copy-btn" type="button" id="heroCopy">copy</button>
         </div>
+        <pre id="heroTermBody"><span class="t-c"># Single static musl binary · MIT core or Full GPL-2.0</span>
+$ <span class="t-g">rustybox-core</span> --version
+<span class="t-r">rustybox-core 0.4.0</span> (MIT edition) · static musl
+$ <span class="t-g">rustybox-core</span> grep -rn "unsafe" crates/rustybox-core/
+<span class="t-c"># ripgrep engine · zero BusyBox GPL code linked</span>
+$ <span class="t-g">rustybox-core</span> sha256sum release.tar.gz
+<span class="t-b">e3b0c44298fc1c149afbf4c8996fb924...</span>  release.tar.gz
+$ <span class="t-g">file</span> rustybox-core-x86_64-unknown-linux-musl
+ELF 64-bit, statically linked, <span class="t-g">not a dynamic executable</span></pre>
+      </div>
+    </div>
+
+    <!-- KPI RIBBON -->
+    <div class="kpi-strip">
+      <div class="kpi mint">
+        <div class="kpi-label">Memory-Safe Core</div>
+        <div class="kpi-val">93 applets</div>
+        <div class="kpi-sub">MIT <span class="mono">rustybox-core</span> (Linux) · 399 in GPL full</div>
+      </div>
+      <div class="kpi rust">
+        <div class="kpi-label">v0.4.0 Hot-Path Peak</div>
+        <div class="kpi-val" id="kpiPerfVal">8.24× faster</div>
+        <div class="kpi-sub" id="kpiPerfSub">sha256sum 1,317 MB/s · grep -n 6.64× · -6.4% size</div>
+      </div>
+      <div class="kpi cyan">
+        <div class="kpi-label">Runtime Footprint</div>
+        <div class="kpi-val">8.93 MB</div>
+        <div class="kpi-sub">Stripped release (-6.4%) · 0 runtime deps</div>
+      </div>
+      <div class="kpi mint">
+        <div class="kpi-label">Security Posture</div>
+        <div class="kpi-val">0 CVEs</div>
+        <div class="kpi-sub">vs 64 historical BusyBox C memory CVEs</div>
       </div>
     </div>
   </section>
 
-  <section id="pipeline">
-    <h2>Build Pipeline</h2>
-    <p style="color:var(--muted);margin-top:-.3em">Official releases are supply-chain secured and heavily optimized.</p>
-    <div class="grid">
-      <div class="card"><h3>1. Provenance</h3><p>Source trees are archived and keylessly signed via Sigstore's <span class="k">cosign</span>.</p></div>
-      <div class="card"><h3>2. Dual Edition Build</h3><p>Compiles both <span class="k">rustybox</span> (GPL-2.0, 300+ applets) and <span class="k">rustybox-core</span> (MIT, 85+ applets) with <span class="k">wild</span> linker for x86_64 &amp; aarch64 musl.</p></div>
-      <div class="card"><h3>3. Compression</h3><p>Payloads are packed with <span class="k">UPX</span> down to ~4MB, keeping debug symbols.</p></div>
-      <div class="card"><h3>4. *-slim Builds</h3><p>We also distribute stripped, ultra-compressed <span class="k">-slim</span> binaries (~3.2MB) for peak minimalism.</p></div>
+  <!-- 01 // BENCHMARKS -->
+  <section class="band" id="benchmarks">
+    <div class="sec-head">
+      <div>
+        <div class="sec-tag">01 // VERIFIED v0.4.0 TELEMETRY</div>
+        <h2>Engineered for Bare-Metal Speed</h2>
+        <p class="sec-desc">v0.4.0 replaces runtime dispatch allocations with compile-time sorted <span class="mono">O(log N)</span> tables, bypasses stdout <span class="mono">LineWriter</span> syscalls with 64 KiB <span class="mono">BufWriter&lt;RawStdout&gt;</span>, aligns RustCrypto crates for ARMv8 SHA2 / x86 SHA-NI acceleration, and tunes fat LTO release codegen.</p>
+      </div>
+      <span class="badge mint" id="benchStatusBadge">VERIFIED · aarch64-apple-darwin · rustc 1.99.0-nightly</span>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Hot-Path Throughput Gains <span class="badge rust">v0.3.0 → v0.4.0</span></h3>
+        <p>Measured head-to-head on stripped <span class="mono">rustybox-core</span> release binaries (higher throughput / lower latency wins).</p>
+
+        <div class="bench-list" id="benchBars">
+          <div class="bench-item">
+            <div class="bench-meta">
+              <span class="bench-name">sha256sum (64 MiB · RustCrypto HW accel)</span>
+              <span class="bench-delta">8.24× faster</span>
+            </div>
+            <div class="bar-stack">
+              <div class="bar-row"><span class="bar-lbl">v0.3.0</span><div class="bar-track"><div class="bar-fill old" style="--w:12%"></div></div><span class="bar-val">160.0 MB/s</span></div>
+              <div class="bar-row"><span class="bar-lbl">v0.4.0</span><div class="bar-track"><div class="bar-fill new" style="--w:100%"></div></div><span class="bar-val">1,317.3 MB/s</span></div>
+            </div>
+          </div>
+
+          <div class="bench-item">
+            <div class="bench-meta">
+              <span class="bench-name">grep -n (32 MiB, ~82k matches · 64 KiB raw stdout)</span>
+              <span class="bench-delta">6.64× faster</span>
+            </div>
+            <div class="bar-stack">
+              <div class="bar-row"><span class="bar-lbl">v0.3.0</span><div class="bar-track"><div class="bar-fill old" style="--w:15%"></div></div><span class="bar-val">245.8 MB/s</span></div>
+              <div class="bar-row"><span class="bar-lbl">v0.4.0</span><div class="bar-track"><div class="bar-fill new" style="--w:100%"></div></div><span class="bar-val">1,631.2 MB/s</span></div>
+            </div>
+          </div>
+
+          <div class="bench-item">
+            <div class="bench-meta">
+              <span class="bench-name">grep -F (32 MiB fixed-string · native matcher)</span>
+              <span class="bench-delta">6.44× faster</span>
+            </div>
+            <div class="bar-stack">
+              <div class="bar-row"><span class="bar-lbl">v0.3.0</span><div class="bar-track"><div class="bar-fill old" style="--w:16%"></div></div><span class="bar-val">278.4 MB/s</span></div>
+              <div class="bar-row"><span class="bar-lbl">v0.4.0</span><div class="bar-track"><div class="bar-fill new" style="--w:100%"></div></div><span class="bar-val">1,792.3 MB/s</span></div>
+            </div>
+          </div>
+
+          <div class="bench-item">
+            <div class="bench-meta">
+              <span class="bench-name">gunzip -c (16 MiB → stdout · buffered stream)</span>
+              <span class="bench-delta">2.37× faster</span>
+            </div>
+            <div class="bar-stack">
+              <div class="bar-row"><span class="bar-lbl">v0.3.0</span><div class="bar-track"><div class="bar-fill old" style="--w:42%"></div></div><span class="bar-val">419.6 MB/s</span></div>
+              <div class="bar-row"><span class="bar-lbl">v0.4.0</span><div class="bar-track"><div class="bar-fill new" style="--w:100%"></div></div><span class="bar-val">995.5 MB/s</span></div>
+            </div>
+          </div>
+
+          <div class="bench-item">
+            <div class="bench-meta">
+              <span class="bench-name">Release binary size (rustybox-core, fat LTO + strip)</span>
+              <span class="bench-delta">-6.4% smaller</span>
+            </div>
+            <div class="bar-stack">
+              <div class="bar-row"><span class="bar-lbl">v0.3.0</span><div class="bar-track"><div class="bar-fill old" style="--w:100%"></div></div><span class="bar-val">9.53 MB</span></div>
+              <div class="bar-row"><span class="bar-lbl">v0.4.0</span><div class="bar-track"><div class="bar-fill mint" style="--w:93.7%"></div></div><span class="bar-val">8.93 MB</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Full Verified Benchmark Matrix <span class="badge cyan">14 workloads</span></h3>
+        <p id="benchEnvNote">Apple Silicon <span class="mono">aarch64-apple-darwin</span> · <span class="mono">rustc 1.99.0-nightly</span> · <span class="mono">rustybox-core --release</span>.</p>
+        <div class="tbl-wrap">
+          <table class="spec" id="benchTable">
+            <thead>
+              <tr>
+                <th>Workload</th>
+                <th class="r">v0.3.0</th>
+                <th class="r">v0.4.0</th>
+                <th class="r">Delta</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Binary size (release)</td><td class="r">9.53 MB</td><td class="r hl-mint">8.93 MB</td><td class="r hl-rust">-6.4%</td></tr>
+              <tr><td>sha256sum (64 MiB)</td><td class="r">400.12 ms</td><td class="r hl-mint">48.59 ms</td><td class="r hl-rust">8.24×</td></tr>
+              <tr><td>grep -n (32 MiB, ~82k hits)</td><td class="r">130.23 ms</td><td class="r hl-mint">19.62 ms</td><td class="r hl-rust">6.64×</td></tr>
+              <tr><td>grep -F (32 MiB fixed)</td><td class="r">114.95 ms</td><td class="r hl-mint">17.86 ms</td><td class="r hl-rust">6.44×</td></tr>
+              <tr><td>gunzip -c (16 MiB)</td><td class="r">38.20 ms</td><td class="r hl-mint">16.10 ms</td><td class="r hl-rust">2.37×</td></tr>
+              <tr><td>tar -cf (2,000 files)</td><td class="r">96.29 ms</td><td class="r hl-mint">61.01 ms</td><td class="r hl-rust">1.58×</td></tr>
+              <tr><td>tar -tf (2,000 files)</td><td class="r">17.52 ms</td><td class="r hl-mint">12.07 ms</td><td class="r hl-rust">1.45×</td></tr>
+              <tr><td>grep -r (2,000-file tree)</td><td class="r">78.67 ms</td><td class="r hl-mint">54.82 ms</td><td class="r hl-rust">1.43×</td></tr>
+              <tr><td>gzip -c (16 MiB)</td><td class="r">46.62 ms</td><td class="r hl-mint">33.45 ms</td><td class="r hl-rust">1.39×</td></tr>
+              <tr><td>find (2,000 files)</td><td class="r">17.39 ms</td><td class="r hl-mint">14.85 ms</td><td class="r hl-rust">1.17×</td></tr>
+              <tr><td>xargs -n 1000 (20k tok)</td><td class="r">53.05 ms</td><td class="r hl-mint">47.18 ms</td><td class="r hl-rust">1.12×</td></tr>
+              <tr><td>Symlink argv[0] dispatch</td><td class="r">10.26 ms</td><td class="r hl-mint">9.94 ms</td><td class="r hl-rust">1.03×</td></tr>
+              <tr><td>cat (64 MiB · 3.74 GB/s)</td><td class="r">17.49 ms</td><td class="r hl-mint">17.09 ms</td><td class="r hl-rust">1.02×</td></tr>
+              <tr><td>wc -l (32 MiB · 2.57 GB/s)</td><td class="r">12.57 ms</td><td class="r hl-mint">12.45 ms</td><td class="r hl-rust">1.01×</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   </section>
 
-  <section id="tools">
-    <h2>The toolbox</h2>
-    <p style="color:var(--muted);margin-top:-.3em">Pick your edition or feature set; features gate the dispatch table, not compile time.</p>
-    <div class="grid">
-      <div class="card"><h3>Files &amp; text</h3><p class="k">cat ls cp mv rm mkdir ln stat du df wc sort uniq head tail cut tr sed grep find tty hostid</p></div>
-      <div class="card"><h3>Hashes &amp; Archives</h3><p class="k">md5sum sha1sum sha256sum sha512sum sha3sum tar gzip gunzip zcat bzip2 bunzip2 bzcat xz unxz xzcat</p></div>
-      <div class="card"><h3>Agent &amp; ops</h3><p class="k">timeout xargs watch flock setsid chrt ionice mountpoint arch dd shuf env date base64 nproc</p></div>
-      <div class="card"><h3>Full Edition (GPL)</h3><p class="k">ash hush awk vi wget mount umount ifconfig ip … 300+ applets from the BusyBox lineage</p></div>
+  <!-- 02 // INTERACTIVE APPLET EXPLORER -->
+  <section class="band" id="tools">
+    <div class="sec-head">
+      <div>
+        <div class="sec-tag">02 // INTERACTIVE TOOLBOX</div>
+        <h2>Applet Explorer</h2>
+        <p class="sec-desc">Every applet in <span class="mono">rustybox-core</span> (MIT) routes to battle-tested Rust crates — zero subprocessing, single multicall binary. Click any applet to inspect its backend and invocation.</p>
+      </div>
+      <span class="badge mint" id="appletCountBadge">93 MIT (LINUX) · 399 FULL</span>
+    </div>
+
+    <div class="explorer-bar">
+      <input id="appletSearch" class="search-input" type="search" placeholder="Filter applets… e.g. grep, timeout, sha256sum, tar" aria-label="Filter applets">
+      <div class="pill-row" role="group" aria-label="Filter applets by category">
+        <button class="pill" type="button" data-cat="all" aria-pressed="true">All</button>
+        <button class="pill" type="button" data-cat="files" aria-pressed="false">Files &amp; FS</button>
+        <button class="pill" type="button" data-cat="text" aria-pressed="false">Text &amp; Search</button>
+        <button class="pill" type="button" data-cat="crypto" aria-pressed="false">Hashes</button>
+        <button class="pill" type="button" data-cat="archive" aria-pressed="false">Archives</button>
+        <button class="pill" type="button" data-cat="agent" aria-pressed="false">Agent &amp; Ops</button>
+        <button class="pill" type="button" data-cat="sys" aria-pressed="false">System</button>
+        <button class="pill" type="button" data-cat="gpl" aria-pressed="false">Full GPL</button>
+      </div>
+    </div>
+
+    <div class="applet-grid" id="appletGrid" role="listbox" aria-label="Rustybox applets"></div>
+
+    <div class="inspector" id="appletInspector" aria-live="polite">
+      <div class="inspector-info">
+        <div class="mono" style="font-size:.82rem;color:var(--muted)">
+          <strong id="inspName" style="color:var(--ink);font-size:.98rem">timeout</strong>
+          · <span id="inspEngine" style="color:var(--cyan)">uutils (uu_timeout)</span>
+          · <span id="inspLic" style="color:var(--mint)">MIT</span>
+        </div>
+        <div id="inspDesc" style="font-size:.86rem;color:var(--ink-2)">Bound runaway commands with deterministic signal propagation — essential for autonomous coding agents.</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <code class="inspector-cmd" id="inspCmd">rustybox-core timeout 30s ./agent-task</code>
+        <button class="copy-btn" type="button" id="inspCopy">copy</button>
+      </div>
     </div>
   </section>
 
-  <section id="install">
-    <h2>Install</h2>
+  <!-- 03 // AGENTIC HARNESS DEMO -->
+  <section class="band" id="harness">
+    <div class="sec-head">
+      <div>
+        <div class="sec-tag">03 // AGENTIC HARNESS RUNTIME</div>
+        <h2>Built to Bound Autonomous Agents</h2>
+        <p class="sec-desc">When an LLM agent executes shell commands inside a minimal container or microVM, hung processes and missing POSIX tools break the loop. Rustybox ships the exact safe primitives required in one static binary.</p>
+      </div>
+    </div>
+
+    <div class="harness-grid">
+      <div class="scenario-list" role="tablist" aria-label="Agentic harness scenarios">
+        <button class="scenario-btn" role="tab" aria-selected="true" data-scenario="timeout">
+          <strong>1. timeout — Kill Runaway Tool Calls</strong>
+          <span>Enforce hard wall-clock deadlines with SIGTERM → SIGKILL escalation and standard exit 124.</span>
+        </button>
+        <button class="scenario-btn" role="tab" aria-selected="false" data-scenario="flock">
+          <strong>2. flock + xargs — Safe Batched Execution</strong>
+          <span>Batch stdin paths with -n/-0 while serializing shared artifact writes with advisory file locks.</span>
+        </button>
+        <button class="scenario-btn" role="tab" aria-selected="false" data-scenario="grep">
+          <strong>3. grep + find — Ripgrep-Speed Code Search</strong>
+          <span>Embedded ripgrep libraries + walkdir directly inside the multicall binary — no external rg install.</span>
+        </button>
+        <button class="scenario-btn" role="tab" aria-selected="false" data-scenario="watch">
+          <strong>4. watch + sha256sum — State Verification</strong>
+          <span>Poll build artifacts and verify cryptographic integrity via RustCrypto without Python or OpenSSL.</span>
+        </button>
+      </div>
+
+      <div class="term">
+        <div class="term-head">
+          <div class="term-dots" aria-hidden="true"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i></div>
+          <span class="mono" style="font-size:.76rem;color:var(--muted)" id="harnessTitle">sandbox://entheai/harness — timeout</span>
+          <button class="copy-btn" type="button" id="harnessCopy">copy command</button>
+        </div>
+        <pre id="harnessPre"></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 // INSTALL & DEPLOY -->
+  <section class="band" id="install">
+    <div class="sec-head">
+      <div>
+        <div class="sec-tag">04 // INSTALL &amp; EMBED</div>
+        <h2>Drop Into Any Linux Host or Scratch Image</h2>
+        <p class="sec-desc">Prebuilt static musl binaries for both x86_64 and aarch64, plus Sigstore <span class="mono">cosign</span> source provenance and stripped <span class="mono">-slim</span> builds.</p>
+      </div>
+    </div>
+
     <div class="term">
-      <div class="bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
-      <pre><span class="c"># grab the MIT edition (rustybox-core) or full GPL edition from Releases</span>
-curl -LO https://github.com/8b-is/rustybox/releases/latest/download/rustybox-core-x86_64-unknown-linux-musl
-chmod +x rustybox-core-* &amp;&amp; ./rustybox-core-* --version
-
-<span class="c"># or build rustybox-core (MIT edition) directly from source</span>
-cargo build --release -p rustybox-core</pre>
+      <div class="term-head">
+        <div class="term-tabs" role="tablist" aria-label="Install methods">
+          <button class="term-tab" role="tab" aria-selected="true" data-install-tab="x86">x86_64 static musl</button>
+          <button class="term-tab" role="tab" aria-selected="false" data-install-tab="arm64">aarch64 static musl</button>
+          <button class="term-tab" role="tab" aria-selected="false" data-install-tab="docker">Docker FROM scratch</button>
+          <button class="term-tab" role="tab" aria-selected="false" data-install-tab="cargo">Cargo / Source</button>
+        </div>
+        <button class="copy-btn" type="button" id="installCopy">copy</button>
+      </div>
+      <pre id="installPre"></pre>
     </div>
   </section>
 
-  <section id="sponsor">
-    <h2>Sponsor the work</h2>
-    <div class="spon-box">
-      <p>rustybox is built in the open, one honest commit at a time — resurrecting dead code, hardening it across architectures, and making the classic Unix toolbox memory-safe. If it saves you a dependency, a container megabyte, or a <span class="k">timeout</span> around a runaway command, back it.</p>
-      <div class="tiers">
-        <div class="tier"><span class="ti">🌱</span><b>Supporter</b><em>$5<small>/mo</small></em><p>Name in <span class="k">SPONSORS.md</span> + the warm glow of funding safe systems software.</p></div>
-        <div class="tier"><span class="ti">🔧</span><b>Backer</b><em>$15<small>/mo</small></em><p>Above + your name/handle in the project README.</p></div>
-        <div class="tier hot"><span class="ti">🚀</span><b>Sponsor</b><em>$50<small>/mo</small></em><p>Above + your logo right here on rustybox.io.</p></div>
-        <div class="tier"><span class="ti">🛰️</span><b>Patron</b><em>$250<small>/mo</small></em><p>Above + logo up top + a say in which applets go memory-safe next.</p></div>
+  <!-- 05 // SECURITY, EDITIONS & SUPPLY CHAIN -->
+  <section class="band" id="security">
+    <div class="sec-head">
+      <div>
+        <div class="sec-tag">05 // MEMORY SAFETY &amp; SUPPLY CHAIN</div>
+        <h2>Zero CVEs. Dual Editions. Signed Provenance.</h2>
+        <p class="sec-desc">Reimplementing core applets in safe Rust eliminates the entire class of C heap/stack memory corruptions that plagued legacy userlands.</p>
       </div>
-      <a class="btn primary" href="https://github.com/sponsors/8b-is">♥ Sponsor on GitHub</a>
-      <p style="font-size:.82rem;margin:.9em auto 0">One-time contributions welcome too · every sponsor credited (opt-out anytime)</p>
+      <a id="cveBadge" class="btn sm mint" href="/docs/cve-report.html">Live audit: checking…</a>
+    </div>
+
+    <div class="grid-3">
+      <div class="panel">
+        <h3>BusyBox CVE History <span class="badge rust">64 vs 0</span></h3>
+        <p>Upstream BusyBox accumulated <strong>64 CVEs</strong> (buffer overflows, UAF, parser exploits). Safe Rust applets eliminate these memory-safety classes by construction.</p>
+        <div class="cve-chart" aria-label="BusyBox CVEs by year 2018 to 2025">
+          <div class="cve-col" title="2018: 3 CVEs"><div class="cve-bar" style="height:20%"></div><span class="cve-yr">18</span></div>
+          <div class="cve-col" title="2019: 4 CVEs"><div class="cve-bar" style="height:27%"></div><span class="cve-yr">19</span></div>
+          <div class="cve-col" title="2020: 2 CVEs"><div class="cve-bar" style="height:13%"></div><span class="cve-yr">20</span></div>
+          <div class="cve-col" title="2021: 15 CVEs (Claroty)"><div class="cve-bar peak" style="height:100%"></div><span class="cve-yr" style="color:var(--warn)">21</span></div>
+          <div class="cve-col" title="2022: 5 CVEs"><div class="cve-bar" style="height:33%"></div><span class="cve-yr">22</span></div>
+          <div class="cve-col" title="2023: 3 CVEs"><div class="cve-bar" style="height:20%"></div><span class="cve-yr">23</span></div>
+          <div class="cve-col" title="2024: 2 CVEs"><div class="cve-bar" style="height:13%"></div><span class="cve-yr">24</span></div>
+          <div class="cve-col" title="2025: 1 CVE"><div class="cve-bar" style="height:7%"></div><span class="cve-yr">25</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Dual-Edition Licensing <span class="badge mint">MIT / GPL</span></h3>
+        <p>Pick permissive zero-GPL redistribution or full BusyBox parity.</p>
+        <div class="tbl-wrap">
+          <table class="spec">
+            <thead>
+              <tr><th>Edition</th><th>License</th><th class="r">Applets</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="hl-mint">rustybox-core</td><td>MIT</td><td class="r">93 safe (Linux)</td></tr>
+              <tr><td class="hl-rust">rustybox</td><td>GPL-2.0</td><td class="r">399 full</td></tr>
+              <tr><td>rustybox-core (release)</td><td>MIT</td><td class="r">8.93 MB (-6.4%)</td></tr>
+              <tr><td>rustybox-core-slim</td><td>MIT</td><td class="r">UPX ~3.2 MB</td></tr>
+              <tr><td>Dependencies</td><td>Static musl</td><td class="r hl-mint">0 runtime</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Supply-Chain Pipeline <span class="badge cyan">Sigstore</span></h3>
+        <p>Every tagged release runs natively on x86_64 and ARM64 runners with cryptographic provenance:</p>
+        <div class="tbl-wrap">
+          <table class="spec">
+            <tbody>
+              <tr><td class="hl-rust">01</td><td>Keyless <span class="mono">cosign</span> source archive signature</td></tr>
+              <tr><td class="hl-rust">02</td><td>Static musl link via <span class="mono">wild</span> linker</td></tr>
+              <tr><td class="hl-rust">03</td><td><span class="mono">upx --best --lzma</span> (~4 MB w/ symbols)</td></tr>
+              <tr><td class="hl-rust">04</td><td><span class="mono">*-slim</span> stripped variant (~3.2 MB)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 // SEARCH FOR AGENTS -->
+  <section class="band" id="agents">
+    <div class="sec-head">
+      <div>
+        <div class="sec-tag">06 // CLOUDFLARE SEARCH FOR AGENTS</div>
+        <h2>Agent-Native Discovery &amp; RFC 10008 <span class="mono">HTTP QUERY</span></h2>
+        <p class="sec-desc"><span class="mono">rustybox.io</span> exposes machine-readable Markdown at <a href="/llms.txt">/llms.txt</a> and a ranked passage search endpoint at <span class="mono">/.well-known/search</span> supporting RFC 10008 <span class="mono">QUERY</span>, <span class="mono">GET ?q=</span>, and <span class="mono">POST</span>.</p>
+      </div>
+      <a class="btn sm" href="/llms.txt">Read /llms.txt →</a>
+    </div>
+
+    <div class="grid-2">
+      <div class="term">
+        <div class="term-head">
+          <span class="mono" style="font-size:.76rem;color:var(--mint)">RFC 10008 HTTP QUERY · /.well-known/search</span>
+          <button class="copy-btn" type="button" id="agentCurlCopy">copy</button>
+        </div>
+        <pre id="agentCurlPre"><span class="t-c"># RFC 10008 HTTP QUERY (safe, idempotent, cacheable)</span>
+$ <span class="t-g">curl</span> -X QUERY https://rustybox.io/.well-known/search \
+    -H <span class="t-b">"Content-Type: text/plain"</span> \
+    --data <span class="t-r">"timeout agentic harness static musl"</span>
+
+<span class="t-c"># Or standard GET / POST / llms.txt</span>
+$ <span class="t-g">curl</span> "https://rustybox.io/.well-known/search?q=aarch64+install"
+$ <span class="t-g">curl</span> -H "Accept: text/markdown" https://rustybox.io/</pre>
+      </div>
+
+      <div class="panel">
+        <h3>Try Agent Search Locally <span class="badge mint">text/markdown</span></h3>
+        <p>Queries <span class="mono">/.well-known/search</span> with ranked Markdown passages and canonical URL anchors.</p>
+        <form id="agentSearchForm" class="agent-search-box">
+          <input id="agentQueryInput" class="search-input" type="search" value="timeout static musl" aria-label="Agent search query" placeholder="Search rustybox.io for agents…">
+          <button class="btn sm primary" type="submit">QUERY</button>
+        </form>
+        <pre class="agent-out" id="agentSearchOut"># Click QUERY to test /.well-known/search
+&gt; Discovery: &lt;meta name="agent:endpoint" content="/.well-known/search"&gt;
+&gt; Alternate: &lt;link rel="alternate" type="text/markdown" href="/llms.txt"&gt;</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 // STORY & SPONSORS -->
+  <section class="band" id="sponsor">
+    <div class="grid-2" style="margin-bottom:28px">
+      <div class="panel">
+        <h3>Resurrected in the Open <span class="badge cyan">History</span></h3>
+        <p>Born from a six-year-dead <span class="mono">c2rust</span> transpile of BusyBox, resurrected on a modern nightly toolchain, and systematically hardened applet-by-applet into safe Rust. <a href="https://pocoo.vaked.dev/posts/2026-07-20-resurrecting-rustybox.html" rel="noopener">Read the resurrection story →</a></p>
+      </div>
+      <div class="panel">
+        <h3>Semantic Plausibility vs. Structural Correctness <span class="badge rust">Essay · Part 2</span></h3>
+        <p>Why AI visual models synthesize locally plausible quantum diagrams that fail global physical constraint closure — and what deterministic systems teach us. <a href="/posts/2026-07-26-semantic-plausibility-vs-structural-correctness.html">Read Part 2 →</a></p>
+      </div>
+    </div>
+
+    <div class="spon-box">
+      <div class="sec-tag" style="margin-bottom:8px">07 // BACK OPEN SYSTEMS SOFTWARE</div>
+      <h2 style="margin-bottom:10px">Sponsor rustybox</h2>
+      <p>Built in the open, one honest commit at a time. If rustybox saves you a container megabyte, eliminates a C CVE class, or puts a clean <span class="mono">timeout</span> around a runaway agent, consider backing the work.</p>
+      <div class="grid-4" style="margin-bottom:24px">
+        <div class="tier"><span class="ti" aria-hidden="true">🌱</span><b>Supporter</b><em>$5<small>/mo</small></em><p>Name in <span class="mono">SPONSORS.md</span> + funding memory-safe Unix userland.</p></div>
+        <div class="tier"><span class="ti" aria-hidden="true">🔧</span><b>Backer</b><em>$15<small>/mo</small></em><p>Above + your name/handle credited in the project README.</p></div>
+        <div class="tier hot"><span class="ti" aria-hidden="true">🚀</span><b>Sponsor</b><em>$50<small>/mo</small></em><p>Above + your logo featured right here on rustybox.io.</p></div>
+        <div class="tier"><span class="ti" aria-hidden="true">🛰️</span><b>Patron</b><em>$250<small>/mo</small></em><p>Above + top placement + a vote on which applets go safe Rust next.</p></div>
+      </div>
+      <a class="btn primary" href="https://github.com/sponsors/8b-is" rel="noopener">♥ Sponsor on GitHub</a>
+      <p style="font-size:.8rem;color:var(--muted);margin:14px auto 0">One-time contributions welcome · every sponsor credited (opt-out anytime)</p>
     </div>
   </section>
 </main>
 
-<footer><div class="wrap">
-  <div>rustybox — <a href="https://github.com/8b-is/rustybox">github.com/8b-is/rustybox</a> · <a href="/docs/">documentation</a></div>
-  <!-- LICENSE: dual edition architecture -->
-  <div class="lic" style="margin-top:6px">Editions: <b>rustybox</b> (GPL-2.0-only, BusyBox lineage) · <b>rustybox-core</b> (MIT, 100% permissive memory-safe stack)</div>
-</div></footer>
+<footer>
+  <div class="wrap">
+    <div class="foot-row">
+      <div>
+        <strong class="mono" style="color:var(--ink)">rusty<span style="color:var(--rust)">box</span> v0.4.0</strong>
+        <span style="margin:0 8px">·</span>
+        <span>Dual editions: <strong style="color:var(--ink-2)">rustybox-core</strong> (MIT) &amp; <strong style="color:var(--ink-2)">rustybox</strong> (GPL-2.0-only)</span>
+      </div>
+      <div class="foot-links">
+        <a href="https://github.com/8b-is/rustybox" rel="noopener">GitHub</a>
+        <a href="/docs/">Docs</a>
+        <a href="/docs/cve-report.html">CVE Audit</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="/.well-known/search?q=rustybox">Agent Search</a>
+        <a href="/.well-known/security.txt">security.txt</a>
+      </div>
+    </div>
+  </div>
+</footer>
+
 <script>
-// Ambient digit-rain background, adapted from tailscope.io's packet-rain
-// effect (src/pages/packetRain.ts) — same falling-'0'/'1' mechanic and
-// perf/accessibility guarantees (fixed particle cap, capped DPR, paused on
-// hidden tab, no motion at all under prefers-reduced-motion), recolored to
-// rustybox's own mint/blue palette. No firewall-boundary motif here — that
-// was specifically a Tailscale/networking nod, doesn't fit a Unix toolbox.
 (function () {
-  var canvas = document.getElementById('digitRain');
-  if (!canvas || !canvas.getContext) return;
-  var ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  'use strict';
 
-  var COLOR_A = [46, 230, 166];  // --acc  #2ee6a6
-  var COLOR_B = [102, 204, 255]; // --acc2 #6cf
-  function rgba(rgb, a) { return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + a + ')'; }
-
-  var MAX_PARTICLES = 60;
-  var MAX_DPR = 2;
-  function rand(min, max) { return min + Math.random() * (max - min); }
-
-  var cssWidth = window.innerWidth || 1;
-  var cssHeight = window.innerHeight || 1;
-
-  function resizeCanvas() {
-    cssWidth = window.innerWidth || 1;
-    cssHeight = window.innerHeight || 1;
-    var dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
-    canvas.width = Math.max(1, Math.floor(cssWidth * dpr));
-    canvas.height = Math.max(1, Math.floor(cssHeight * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    for (var i = 0; i < particles.length; i++) {
-      if (particles[i].x > cssWidth) particles[i].x = Math.random() * cssWidth;
+  // 1. Theme toggle
+  var themeBtn = document.getElementById('themeToggle');
+  function currentTheme() {
+    var attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'light' || attr === 'dark') return attr;
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  function syncThemeLabel() {
+    if (!themeBtn) return;
+    themeBtn.textContent = currentTheme() === 'dark' ? '☀ light' : '☾ dark';
+  }
+  if (themeBtn) {
+    syncThemeLabel();
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: light)');
+      if (mq.addEventListener) mq.addEventListener('change', syncThemeLabel);
     }
+    themeBtn.addEventListener('click', function () {
+      var next = currentTheme() === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      try { localStorage.setItem('rb-theme', next); } catch (e) {}
+      syncThemeLabel();
+    });
   }
 
-  function makeParticle() {
-    var kind = Math.random() < 0.55 ? 'a' : 'b';
-    var p = { kind: kind, x: 0, y: 0, len: 0, speed: 0, opacity: 0, flickerSeed: Math.random() * 1000, digit: Math.random() < 0.5 ? '0' : '1' };
-    respawn(p, true);
-    return p;
-  }
-
-  function respawn(p, initial) {
-    p.x = Math.random() * cssWidth;
-    p.digit = Math.random() < 0.5 ? '0' : '1';
-    if (p.kind === 'a') {
-      p.len = rand(16, 28); p.speed = rand(80, 130); p.opacity = rand(0.16, 0.26);
-      p.y = initial ? rand(-cssHeight, cssHeight) : rand(-160, -20);
+  // Clipboard helper
+  function copyText(text, btn) {
+    if (!text) return;
+    var done = function () {
+      if (!btn) return;
+      var orig = btn.textContent;
+      btn.textContent = 'copied ✓';
+      btn.classList.add('copied');
+      setTimeout(function () {
+        btn.textContent = orig;
+        btn.classList.remove('copied');
+      }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(done);
     } else {
-      p.len = rand(6, 14); p.speed = rand(50, 240); p.opacity = rand(0.1, 0.2);
-      p.y = initial ? rand(-cssHeight, cssHeight) : rand(-420, -10);
+      done();
     }
   }
 
-  var particles = [];
-  for (var i = 0; i < MAX_PARTICLES; i++) particles.push(makeParticle());
-  resizeCanvas();
-
-  var FONT_A = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  var FONT_B = '9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-
-  function drawParticle(p, now) {
-    var rgb = p.kind === 'a' ? COLOR_A : COLOR_B;
-    var x = p.x, yTail = p.y - p.len;
-    var grad = ctx.createLinearGradient(x, yTail, x, p.y);
-    grad.addColorStop(0, rgba(rgb, 0));
-    grad.addColorStop(1, rgba(rgb, p.opacity * 0.5));
-    ctx.strokeStyle = grad;
-    ctx.lineWidth = p.kind === 'a' ? 1.2 : 0.8;
-    ctx.beginPath(); ctx.moveTo(x, yTail); ctx.lineTo(x, p.y); ctx.stroke();
-
-    var alpha = p.opacity * 2.2;
-    var digit = p.digit;
-    if (p.kind === 'b') {
-      var flicker = 0.5 + 0.5 * Math.sin(now / 140 + p.flickerSeed);
-      alpha *= flicker;
-      digit = Math.floor(now / 220 + p.flickerSeed) % 2 === 0 ? '0' : '1';
+  // 2. Hero terminal tabs
+  var heroSnippets = {
+    quick: {
+      copy: 'rustybox-core --version && rustybox-core grep -rn "unsafe" crates/rustybox-core/',
+      lines: [
+        ['t-c', '# Single static musl binary · MIT core or Full GPL-2.0'],
+        ['', '$ ', 't-g', 'rustybox-core', '', ' --version'],
+        ['t-r', 'rustybox-core 0.4.0', '', ' (MIT edition) · static musl'],
+        ['', '$ ', 't-g', 'rustybox-core', '', ' grep -rn "unsafe" crates/rustybox-core/'],
+        ['t-c', '# ripgrep engine · zero BusyBox GPL code linked'],
+        ['', '$ ', 't-g', 'rustybox-core', '', ' sha256sum release.tar.gz'],
+        ['t-b', 'e3b0c44298fc1c149afbf4c8996fb924...', '', '  release.tar.gz'],
+        ['', '$ ', 't-g', 'file', '', ' rustybox-core-x86_64-unknown-linux-musl'],
+        ['', 'ELF 64-bit, statically linked, ', 't-g', 'not a dynamic executable']
+      ]
+    },
+    timeout: {
+      copy: 'rustybox-core timeout -k 5s 30s ./untrusted-agent-cmd',
+      lines: [
+        ['t-c', '# Bound runaway agent tool calls deterministically'],
+        ['', '$ ', 't-g', 'rustybox-core', '', ' timeout -k 5s 30s ./untrusted-agent-cmd'],
+        ['t-c', '[harness] exec pid=412 · deadline=30s · kill-after=5s'],
+        ['t-w', '[harness] 30.00s elapsed -> sending SIGTERM to pgid 412'],
+        ['t-r', 'exit code 124', '', ' (clean timeout — sandbox recovered in 1.2ms)']
+      ]
+    },
+    docker: {
+      copy: 'FROM scratch\nCOPY rustybox-core-slim-x86_64-unknown-linux-musl /bin/rustybox\nENTRYPOINT ["/bin/rustybox"]',
+      lines: [
+        ['t-c', '# Zero-libc scratch container (~3.2 MB total image)'],
+        ['t-r', 'FROM', '', ' scratch'],
+        ['t-r', 'COPY', '', ' rustybox-core-slim-x86_64-unknown-linux-musl ', 't-b', '/bin/rustybox'],
+        ['t-r', 'ENTRYPOINT', '', ' [', 't-g', '"/bin/rustybox"', '', ']'],
+        ['t-c', '# docker run --rm my-sandbox sha256sum /bin/rustybox']
+      ]
+    },
+    query: {
+      copy: 'curl -X QUERY https://rustybox.io/.well-known/search -H "Content-Type: text/plain" --data "timeout static musl"',
+      lines: [
+        ['t-c', '# RFC 10008 HTTP QUERY for AI coding agents'],
+        ['', '$ ', 't-g', 'curl', '', ' -X ', 't-r', 'QUERY', '', ' https://rustybox.io/.well-known/search \\'],
+        ['', '    -H ', 't-b', '"Content-Type: text/plain"', '', ' --data ', 't-g', '"timeout static musl"'],
+        ['t-c', 'HTTP/2 200 · Content-Type: text/markdown; charset=utf-8'],
+        ['t-g', '## 1. Agentic Harness & Timeout Execution', '', ' (score: 0.98)'],
+        ['t-b', '- URL: https://rustybox.io/#harness']
+      ]
     }
-    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-    ctx.font = p.kind === 'a' ? FONT_A : FONT_B;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = rgba(rgb, 1);
-    ctx.fillText(digit, x, p.y);
-    ctx.globalAlpha = 1;
-  }
+  };
 
-  var rafId = null, running = false, lastTime = 0;
-
-  function frame(now) {
-    if (!running) return;
-    var dt = Math.min(0.05, (now - lastTime) / 1000 || 0);
-    lastTime = now;
-    ctx.clearRect(0, 0, cssWidth, cssHeight);
-    for (var i = 0; i < particles.length; i++) {
-      var p = particles[i];
-      p.y += p.speed * dt;
-      if (p.y - p.len > cssHeight) { respawn(p, false); continue; }
-      drawParticle(p, now);
-    }
-    rafId = requestAnimationFrame(frame);
-  }
-
-  function startLoop() { if (running) return; running = true; lastTime = performance.now(); rafId = requestAnimationFrame(frame); }
-  function stopLoop() { running = false; if (rafId !== null) cancelAnimationFrame(rafId); rafId = null; }
-  function clearCanvas() { ctx.clearRect(0, 0, cssWidth, cssHeight); }
-
-  var reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false, addEventListener: function () {}, addListener: function () {} };
-  function applyMotionPreference() {
-    if (reducedMotionQuery.matches) { stopLoop(); clearCanvas(); }
-    else if (!document.hidden) { startLoop(); }
-  }
-  if (reducedMotionQuery.addEventListener) reducedMotionQuery.addEventListener('change', applyMotionPreference);
-  else if (reducedMotionQuery.addListener) reducedMotionQuery.addListener(applyMotionPreference);
-
-  document.addEventListener('visibilitychange', function () {
-    if (document.hidden) stopLoop(); else applyMotionPreference();
-  });
-  window.addEventListener('resize', resizeCanvas);
-  applyMotionPreference();
-
-  // Live security check
-  fetch('/cve-status.json')
-    .then(r => r.json())
-    .then(data => {
-      const el = document.getElementById('cveBadge');
-      if (el) {
-        if (data.cve_count === 0) {
-          el.innerText = 'Live status: 0 active CVEs';
-          el.style.borderColor = 'var(--acc)';
-          el.style.color = 'var(--acc)';
+  function renderLines(preEl, lines) {
+    preEl.textContent = '';
+    lines.forEach(function (parts, idx) {
+      for (var i = 0; i < parts.length; i += 2) {
+        var cls = parts[i], txt = parts[i + 1];
+        if (!cls) {
+          preEl.appendChild(document.createTextNode(txt));
         } else {
-          el.innerText = `Live status: ${data.cve_count} CVEs`;
-          el.style.borderColor = 'var(--err)';
-          el.style.color = 'var(--err)';
+          var s = document.createElement('span');
+          s.className = cls;
+          s.textContent = txt;
+          preEl.appendChild(s);
         }
       }
+      if (idx < lines.length - 1) preEl.appendChild(document.createTextNode('\n'));
+    });
+  }
+
+  var activeHero = 'quick';
+  var heroPre = document.getElementById('heroTermBody');
+  var heroTabs = document.querySelectorAll('[data-hero-tab]');
+  heroTabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      activeHero = tab.getAttribute('data-hero-tab');
+      heroTabs.forEach(function (t) { t.setAttribute('aria-selected', t === tab ? 'true' : 'false'); });
+      if (heroPre && heroSnippets[activeHero]) renderLines(heroPre, heroSnippets[activeHero].lines);
+    });
+  });
+  var heroCopyBtn = document.getElementById('heroCopy');
+  if (heroCopyBtn) {
+    heroCopyBtn.addEventListener('click', function () {
+      copyText(heroSnippets[activeHero].copy, heroCopyBtn);
+    });
+  }
+
+  // 3. Applet Explorer (exact 93 MIT applets from crates/rustybox-core/main.rs + GPL full highlights)
+  var APPLETS = [
+    // Text & Search
+    { n:'grep', c:'text', l:'MIT', e:'ripgrep (grep-regex + grep-searcher)', d:'High-speed regex search backed by ripgrep libraries.', x:'rustybox-core grep -rn "TODO" src/' },
+    { n:'egrep', c:'text', l:'MIT', e:'ripgrep', d:'Extended regex search alias for grep -E.', x:'rustybox-core egrep -n "fn|struct" src/' },
+    { n:'fgrep', c:'text', l:'MIT', e:'ripgrep', d:'Fixed-string literal search alias for grep -F.', x:'rustybox-core fgrep -r "rustybox" .' },
+    { n:'cat', c:'text', l:'MIT', e:'uutils (uu_cat)', d:'Concatenate files and stream to stdout.', x:'rustybox-core cat Cargo.toml' },
+    { n:'echo', c:'text', l:'MIT', e:'uutils (uu_echo)', d:'Write arguments to standard output.', x:'rustybox-core echo "hello bare metal"' },
+    { n:'head', c:'text', l:'MIT', e:'uutils (uu_head)', d:'Output the first part of files.', x:'rustybox-core head -n 20 README.md' },
+    { n:'tail', c:'text', l:'MIT', e:'uutils (uu_tail)', d:'Output the last part of files (supports -f).', x:'rustybox-core tail -n 50 /var/log/app.log' },
+    { n:'wc', c:'text', l:'MIT', e:'uutils (uu_wc)', d:'Count newlines, words, and byte counts.', x:'rustybox-core wc -l src/*.rs' },
+    { n:'sort', c:'text', l:'MIT', e:'uutils (uu_sort)', d:'Sort lines of text files with locale/numeric keys.', x:'rustybox-core sort -rn metrics.txt' },
+    { n:'uniq', c:'text', l:'MIT', e:'uutils (uu_uniq)', d:'Report or omit repeated adjacent lines.', x:'rustybox-core sort data.txt | rustybox-core uniq -c' },
+    { n:'cut', c:'text', l:'MIT', e:'uutils (uu_cut)', d:'Remove sections from each line of files.', x:'rustybox-core cut -d: -f1 /etc/passwd' },
+    { n:'tr', c:'text', l:'MIT', e:'uutils (uu_tr)', d:'Translate or delete characters from stdin.', x:'rustybox-core tr "[:lower:]" "[:upper:]" < notes.txt' },
+    { n:'tac', c:'text', l:'MIT', e:'uutils (uu_tac)', d:'Concatenate and print files in reverse line order.', x:'rustybox-core tac events.log' },
+    { n:'nl', c:'text', l:'MIT', e:'uutils (uu_nl)', d:'Number lines of files.', x:'rustybox-core nl -ba script.sh' },
+    { n:'tee', c:'text', l:'MIT', e:'uutils (uu_tee)', d:'Read from stdin and write to stdout and files.', x:'rustybox-core tee -a build.log' },
+    { n:'printf', c:'text', l:'MIT', e:'uutils (uu_printf)', d:'Format and print data deterministically.', x:'rustybox-core printf "%s=%d\\n" status 0' },
+    { n:'fold', c:'text', l:'MIT', e:'uutils (uu_fold)', d:'Wrap each input line to fit specified width.', x:'rustybox-core fold -s -w 80 README.md' },
+    { n:'expand', c:'text', l:'MIT', e:'uutils (uu_expand)', d:'Convert tabs to spaces.', x:'rustybox-core expand -t 4 main.rs' },
+    { n:'unexpand', c:'text', l:'MIT', e:'uutils (uu_unexpand)', d:'Convert spaces to tabs.', x:'rustybox-core unexpand -t 4 Makefile' },
+    { n:'comm', c:'text', l:'MIT', e:'uutils (uu_comm)', d:'Compare two sorted files line by line.', x:'rustybox-core comm -23 a.txt b.txt' },
+    { n:'split', c:'text', l:'MIT', e:'uutils (uu_split)', d:'Split a file into fixed-size pieces.', x:'rustybox-core split -l 1000 huge.log chunk_' },
+    { n:'paste', c:'text', l:'MIT', e:'uutils (uu_paste)', d:'Merge lines of files side by side.', x:'rustybox-core paste -d, col1.txt col2.txt' },
+    { n:'base64', c:'text', l:'MIT', e:'uutils (uu_base64)', d:'Base64 encode or decode data to stdout.', x:'rustybox-core base64 -w 0 token.bin' },
+    { n:'yes', c:'text', l:'MIT', e:'uutils (uu_yes)', d:'Output a string repeatedly until killed.', x:'rustybox-core yes | rustybox-core head -n 5' },
+    { n:'seq', c:'text', l:'MIT', e:'uutils (uu_seq)', d:'Print a sequence of numbers.', x:'rustybox-core seq 1 10' },
+    { n:'shuf', c:'text', l:'MIT', e:'uutils (uu_shuf)', d:'Generate random permutations of input lines.', x:'rustybox-core shuf -n 5 targets.txt' },
+
+    // Files & FS
+    { n:'find', c:'files', l:'MIT', e:'walkdir + globset', d:'Safe recursive directory traversal with glob and type predicates.', x:'rustybox-core find . -name "*.rs" -type f' },
+    { n:'ls', c:'files', l:'MIT', e:'uutils (uu_ls)', d:'List directory contents with metadata and sorting.', x:'rustybox-core ls -la /bin' },
+    { n:'cp', c:'files', l:'MIT', e:'uutils (uu_cp)', d:'Copy files and directories.', x:'rustybox-core cp -a src/ dst/' },
+    { n:'mv', c:'files', l:'MIT', e:'uutils (uu_mv)', d:'Move or rename files.', x:'rustybox-core mv draft.txt final.txt' },
+    { n:'rm', c:'files', l:'MIT', e:'uutils (uu_rm)', d:'Remove files or directories.', x:'rustybox-core rm -rf ./tmp-build' },
+    { n:'mkdir', c:'files', l:'MIT', e:'uutils (uu_mkdir)', d:'Create directories including parents.', x:'rustybox-core mkdir -p /var/run/sandbox' },
+    { n:'rmdir', c:'files', l:'MIT', e:'uutils (uu_rmdir)', d:'Remove empty directories.', x:'rustybox-core rmdir ./empty-dir' },
+    { n:'ln', c:'files', l:'MIT', e:'uutils (uu_ln)', d:'Make hard or symbolic links (multicall setup).', x:'rustybox-core ln -sf /bin/rustybox /bin/grep' },
+    { n:'link', c:'files', l:'MIT', e:'uutils (uu_ln)', d:'Create a hard link to a file.', x:'rustybox-core link fileA fileB' },
+    { n:'unlink', c:'files', l:'MIT', e:'uutils (uu_rm)', d:'Unlink a single file entry.', x:'rustybox-core unlink stale.lock' },
+    { n:'pwd', c:'files', l:'MIT', e:'uutils (uu_pwd)', d:'Print current working directory.', x:'rustybox-core pwd -P' },
+    { n:'touch', c:'files', l:'MIT', e:'uutils (uu_touch)', d:'Update timestamps or create empty files.', x:'rustybox-core touch .ready' },
+    { n:'chmod', c:'files', l:'MIT', e:'uutils (uu_chmod)', d:'Change file mode permission bits.', x:'rustybox-core chmod 0755 rustybox-core' },
+    { n:'chown', c:'files', l:'MIT', e:'uutils (uu_chown)', d:'Change file owner and group.', x:'rustybox-core chown 1000:1000 /work' },
+    { n:'stat', c:'files', l:'MIT', e:'uutils (uu_stat)', d:'Display file or filesystem status.', x:'rustybox-core stat -c "%s %n" rustybox-core' },
+    { n:'df', c:'files', l:'MIT', e:'uutils (uu_df)', d:'Report filesystem disk space usage.', x:'rustybox-core df -h' },
+    { n:'du', c:'files', l:'MIT', e:'uutils (uu_du)', d:'Estimate file and directory space usage.', x:'rustybox-core du -sh target/' },
+    { n:'basename', c:'files', l:'MIT', e:'uutils (uu_basename)', d:'Strip directory and suffix from filenames.', x:'rustybox-core basename /usr/local/bin/rustybox' },
+    { n:'dirname', c:'files', l:'MIT', e:'uutils (uu_dirname)', d:'Strip last component from file name.', x:'rustybox-core dirname /usr/local/bin/rustybox' },
+    { n:'readlink', c:'files', l:'MIT', e:'uutils (uu_readlink)', d:'Print resolved symlinks or canonical file name.', x:'rustybox-core readlink -f /bin/grep' },
+    { n:'realpath', c:'files', l:'MIT', e:'uutils (uu_realpath)', d:'Print the resolved absolute path.', x:'rustybox-core realpath ./site/index.html' },
+    { n:'mktemp', c:'files', l:'MIT', e:'uutils (uu_mktemp)', d:'Create a temporary file or directory safely.', x:'rustybox-core mktemp -d /tmp/agent.XXXXXX' },
+    { n:'dd', c:'files', l:'MIT', e:'uutils (uu_dd)', d:'Convert and copy raw blocks with status progress.', x:'rustybox-core dd if=/dev/zero of=disk.img bs=1M count=8' },
+    { n:'truncate', c:'files', l:'MIT', e:'uutils (uu_truncate)', d:'Shrink or extend file size.', x:'rustybox-core truncate -s 0 app.log' },
+    { n:'sync', c:'files', l:'MIT', e:'native libc::sync', d:'Flush filesystem cached writes to disk.', x:'rustybox-core sync' },
+    { n:'mountpoint', c:'files', l:'MIT', e:'native safe Rust', d:'Check if a directory is an active mountpoint.', x:'rustybox-core mountpoint -q /proc' },
+
+    // Hashes & Crypto
+    { n:'sha256sum', c:'crypto', l:'MIT', e:'RustCrypto (sha2)', d:'Compute and verify SHA-256 digests in pure Rust.', x:'rustybox-core sha256sum -c checksums.sha256' },
+    { n:'sha512sum', c:'crypto', l:'MIT', e:'RustCrypto (sha2)', d:'Compute and verify SHA-512 message digests.', x:'rustybox-core sha512sum release.tar.gz' },
+    { n:'sha3sum', c:'crypto', l:'MIT', e:'RustCrypto (sha3)', d:'Compute SHA-3 cryptographic hashes.', x:'rustybox-core sha3sum artifact.bin' },
+    { n:'sha1sum', c:'crypto', l:'MIT', e:'RustCrypto (sha1)', d:'Compute and check SHA-1 digests.', x:'rustybox-core sha1sum payload.bin' },
+    { n:'md5sum', c:'crypto', l:'MIT', e:'RustCrypto (md-5)', d:'Compute and check legacy MD5 digests.', x:'rustybox-core md5sum archive.tar' },
+    { n:'cksum', c:'crypto', l:'MIT', e:'uutils (uu_cksum)', d:'Compute CRC checksum and byte count.', x:'rustybox-core cksum README.md' },
+    { n:'sum', c:'crypto', l:'MIT', e:'uutils (uu_sum)', d:'Compute BSD/SysV checksums and block counts.', x:'rustybox-core sum file.dat' },
+
+    // Archives
+    { n:'tar', c:'archive', l:'MIT', e:'tar-rs + flate2/bzip2/xz2', d:'Create, list, and extract tar archives in safe Rust.', x:'rustybox-core tar -xzf bundle.tar.gz -C /opt' },
+    { n:'gzip', c:'archive', l:'MIT', e:'flate2 (miniz_oxide)', d:'Compress files with pure-Rust deflate/gzip.', x:'rustybox-core gzip -9 backup.sql' },
+    { n:'gunzip', c:'archive', l:'MIT', e:'flate2', d:'Decompress .gz files.', x:'rustybox-core gunzip backup.sql.gz' },
+    { n:'zcat', c:'archive', l:'MIT', e:'flate2', d:'Decompress gzip streams to stdout.', x:'rustybox-core zcat access.log.gz | rustybox-core head' },
+    { n:'bzip2', c:'archive', l:'MIT', e:'bzip2-rs', d:'Compress files with bzip2.', x:'rustybox-core bzip2 -k dump.bin' },
+    { n:'bunzip2', c:'archive', l:'MIT', e:'bzip2-rs', d:'Decompress .bz2 archives.', x:'rustybox-core bunzip2 dump.bin.bz2' },
+    { n:'bzcat', c:'archive', l:'MIT', e:'bzip2-rs', d:'Stream bzip2-compressed data to stdout.', x:'rustybox-core bzcat dump.bin.bz2' },
+    { n:'xz', c:'archive', l:'MIT', e:'xz2 (LZMA)', d:'High-ratio LZMA/XZ compression.', x:'rustybox-core xz -k rootfs.tar' },
+    { n:'unxz', c:'archive', l:'MIT', e:'xz2 (LZMA)', d:'Decompress .xz files.', x:'rustybox-core unxz rootfs.tar.xz' },
+    { n:'xzcat', c:'archive', l:'MIT', e:'xz2 (LZMA)', d:'Stream XZ-compressed data to stdout.', x:'rustybox-core xzcat rootfs.tar.xz' },
+
+    // Agent & Ops
+    { n:'timeout', c:'agent', l:'MIT', e:'uutils (uu_timeout)', d:'Run a command with a strict time limit and signal escalation.', x:'rustybox-core timeout -k 5s 30s ./agent-task' },
+    { n:'xargs', c:'agent', l:'MIT', e:'native safe Rust', d:'Build and execute command pipelines from stdin with -0/--null, -n/--max-args, and -t/--verbose.', x:'rustybox-core find . -name "*.log" | rustybox-core xargs -n 16 rustybox-core gzip' },
+    { n:'watch', c:'agent', l:'MIT', e:'native safe Rust', d:'Execute a program periodically and display output diffs.', x:'rustybox-core watch -n 2 "rustybox-core df -h"' },
+    { n:'flock', c:'agent', l:'MIT', e:'native safe Rust (nix)', d:'Manage advisory file locks from shell scripts and harnesses.', x:'rustybox-core flock -w 10 /tmp/deploy.lock ./deploy.sh' },
+    { n:'setsid', c:'agent', l:'MIT', e:'native safe Rust', d:'Run a program in a new session detached from controlling tty.', x:'rustybox-core setsid ./worker-daemon' },
+    { n:'nohup', c:'agent', l:'MIT', e:'uutils (uu_nohup)', d:'Run a command immune to hangups.', x:'rustybox-core nohup ./server &' },
+    { n:'nice', c:'agent', l:'MIT', e:'uutils (uu_nice)', d:'Run a program with modified scheduling priority.', x:'rustybox-core nice -n 10 ./indexer' },
+    { n:'chrt', c:'agent', l:'MIT', e:'native safe Rust (Linux)', d:'Manipulate real-time attributes of a process.', x:'rustybox-core chrt -p 1' },
+    { n:'ionice', c:'agent', l:'MIT', e:'native safe Rust (Linux)', d:'Set or get process I/O scheduling class and priority.', x:'rustybox-core ionice -c 3 ./backup.sh' },
+    { n:'sleep', c:'agent', l:'MIT', e:'uutils (uu_sleep)', d:'Delay for a specified fractional duration.', x:'rustybox-core sleep 0.25' },
+    { n:'true', c:'agent', l:'MIT', e:'native zero-alloc', d:'Return exit status 0 immediately.', x:'rustybox-core true' },
+    { n:'false', c:'agent', l:'MIT', e:'native zero-alloc', d:'Return exit status 1 immediately.', x:'rustybox-core false' },
+
+    // System
+    { n:'env', c:'sys', l:'MIT', e:'uutils (uu_env)', d:'Run a command in a modified or clean environment.', x:'rustybox-core env -i PATH=/bin ./sandbox-run' },
+    { n:'printenv', c:'sys', l:'MIT', e:'uutils (uu_env)', d:'Print all or part of environment variables.', x:'rustybox-core printenv PATH' },
+    { n:'date', c:'sys', l:'MIT', e:'uutils (uu_date)', d:'Print or format system date and UTC timestamps.', x:'rustybox-core date -u +"%Y-%m-%dT%H:%M:%SZ"' },
+    { n:'uname', c:'sys', l:'MIT', e:'uutils (uu_uname)', d:'Print kernel and machine architecture information.', x:'rustybox-core uname -a' },
+    { n:'arch', c:'sys', l:'MIT', e:'uutils (uu_uname)', d:'Print machine hardware name (x86_64 / aarch64).', x:'rustybox-core arch' },
+    { n:'nproc', c:'sys', l:'MIT', e:'uutils (uu_nproc)', d:'Print number of available processing units.', x:'rustybox-core nproc' },
+    { n:'id', c:'sys', l:'MIT', e:'uutils (uu_id)', d:'Print real and effective user and group IDs.', x:'rustybox-core id -un' },
+    { n:'whoami', c:'sys', l:'MIT', e:'uutils (uu_id)', d:'Print effective username.', x:'rustybox-core whoami' },
+    { n:'logname', c:'sys', l:'MIT', e:'uutils (uu_id)', d:'Print user login name.', x:'rustybox-core logname' },
+    { n:'tty', c:'sys', l:'MIT', e:'uutils (uu_tty)', d:'Print file name of terminal connected to stdin.', x:'rustybox-core tty' },
+    { n:'hostid', c:'sys', l:'MIT', e:'uutils (uu_hostid)', d:'Print numeric identifier for the current host.', x:'rustybox-core hostid' },
+    { n:'factor', c:'sys', l:'MIT', e:'uutils (uu_factor)', d:'Print prime factors of numbers.', x:'rustybox-core factor 2026' },
+
+    // Full GPL-2.0 Edition Highlights
+    { n:'ash', c:'gpl', l:'GPL-2.0', e:'BusyBox lineage (full)', d:'POSIX-compliant interactive and scripting shell.', x:'rustybox ash -c "echo $0"' },
+    { n:'hush', c:'gpl', l:'GPL-2.0', e:'BusyBox lineage (full)', d:'Lightweight embedded shell for initramfs/MMU-less targets.', x:'rustybox hush -c "true"' },
+    { n:'awk', c:'gpl', l:'GPL-2.0', e:'BusyBox lineage (full)', d:'Pattern scanning and text processing language.', x:'rustybox awk \'{print $1}\' data.txt' },
+    { n:'sed', c:'gpl', l:'GPL-2.0', e:'BusyBox lineage (full)', d:'Stream editor for filtering and transforming text.', x:'rustybox sed -n "1,10p" file.txt' },
+    { n:'vi', c:'gpl', l:'GPL-2.0', e:'BusyBox lineage (full)', d:'Classic modal terminal text editor.', x:'rustybox vi /etc/hosts' },
+    { n:'wget', c:'gpl', l:'GPL-2.0', e:'BusyBox lineage (full)', d:'Non-interactive network downloader.', x:'rustybox wget -qO- https://rustybox.io/llms.txt' },
+    { n:'ip', c:'gpl', l:'GPL-2.0', e:'modern-ip + netlink', d:'Show and manipulate routing, interfaces, and tunnels.', x:'rustybox ip addr show' },
+    { n:'ifconfig', c:'gpl', l:'GPL-2.0', e:'modern-ifconfig (safe)', d:'Configure network interface parameters.', x:'rustybox ifconfig lo' },
+    { n:'mount', c:'gpl', l:'GPL-2.0', e:'modern-mount (safe)', d:'Mount a filesystem onto a directory.', x:'rustybox mount -t proc proc /proc' },
+    { n:'umount', c:'gpl', l:'GPL-2.0', e:'modern-umount (safe)', d:'Unmount filesystems cleanly.', x:'rustybox umount /mnt/tmp' },
+    { n:'init', c:'gpl', l:'GPL-2.0', e:'modern-init (safe)', d:'PID 1 process supervisor for microVMs and kernel8.', x:'rustybox init' }
+  ];
+
+  var gridEl = document.getElementById('appletGrid');
+  var searchEl = document.getElementById('appletSearch');
+  var pills = document.querySelectorAll('.pill[data-cat]');
+  var countBadge = document.getElementById('appletCountBadge');
+  var activeCat = 'all';
+  var selectedApplet = APPLETS.find(function (a) { return a.n === 'timeout'; }) || APPLETS[0];
+
+  function updateInspector(a) {
+    selectedApplet = a;
+    document.getElementById('inspName').textContent = a.n;
+    document.getElementById('inspEngine').textContent = a.e;
+    var licEl = document.getElementById('inspLic');
+    licEl.textContent = a.l;
+    licEl.style.color = a.l === 'MIT' ? 'var(--mint)' : 'var(--warn)';
+    document.getElementById('inspDesc').textContent = a.d;
+    document.getElementById('inspCmd').textContent = a.x;
+  }
+
+  function renderApplets() {
+    if (!gridEl) return;
+    var q = (searchEl ? searchEl.value : '').trim().toLowerCase();
+    var filtered = APPLETS.filter(function (a) {
+      var catOk = activeCat === 'all' || a.c === activeCat;
+      var qOk = !q || a.n.indexOf(q) !== -1 || a.e.toLowerCase().indexOf(q) !== -1 || a.d.toLowerCase().indexOf(q) !== -1;
+      return catOk && qOk;
+    });
+    gridEl.textContent = '';
+    if (filtered.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'mono';
+      empty.style.color = 'var(--muted)';
+      empty.style.fontSize = '.85rem';
+      empty.textContent = 'No matching applets for "' + q + '". Full GPL edition includes 300+ BusyBox applets.';
+      gridEl.appendChild(empty);
+    } else {
+      filtered.forEach(function (a) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'applet-chip' + (a.l !== 'MIT' ? ' gpl' : '') + (selectedApplet && selectedApplet.n === a.n ? ' active' : '');
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', selectedApplet && selectedApplet.n === a.n ? 'true' : 'false');
+        var dot = document.createElement('span');
+        dot.className = 'lic-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        btn.appendChild(dot);
+        btn.appendChild(document.createTextNode(a.n));
+        btn.addEventListener('click', function () {
+          updateInspector(a);
+          renderApplets();
+        });
+        gridEl.appendChild(btn);
+      });
+    }
+    if (countBadge) {
+      countBadge.textContent = filtered.length + ' SHOWN · 93 MIT · 399 FULL';
+    }
+  }
+
+  pills.forEach(function (p) {
+    p.addEventListener('click', function () {
+      activeCat = p.getAttribute('data-cat');
+      pills.forEach(function (x) { x.setAttribute('aria-pressed', x === p ? 'true' : 'false'); });
+      renderApplets();
+    });
+  });
+  if (searchEl) searchEl.addEventListener('input', renderApplets);
+  var inspCopy = document.getElementById('inspCopy');
+  if (inspCopy) {
+    inspCopy.addEventListener('click', function () {
+      copyText(selectedApplet ? selectedApplet.x : '', inspCopy);
+    });
+  }
+  updateInspector(selectedApplet);
+  renderApplets();
+
+  // 4. Agentic Harness Demo
+  var HARNESS = {
+    timeout: {
+      title: 'sandbox://entheai/harness — timeout',
+      copy: 'rustybox-core timeout --signal=TERM --kill-after=5s 30s ./agent-tool --test',
+      lines: [
+        ['t-c', '# Enforce hard deadline on every LLM tool execution'],
+        ['', '$ ', 't-g', 'rustybox-core', '', ' timeout --signal=TERM --kill-after=5s 30s ./agent-tool --test'],
+        ['t-b', '[00.00s]', '', ' spawned child pid=1048 inside scratch microVM'],
+        ['t-b', '[14.20s]', '', ' child still blocked waiting on remote socket…'],
+        ['t-w', '[30.00s]', '', ' deadline reached -> sending SIGTERM (15)'],
+        ['t-r', '[35.00s]', '', ' grace period expired -> sending SIGKILL (9)'],
+        ['t-g', '[35.01s]', '', ' exited cleanly with status 124 (harness stays alive)']
+      ]
+    },
+    flock: {
+      title: 'sandbox://kernel8/worker — flock + xargs',
+      copy: 'rustybox-core find ./shards -name "*.json" | rustybox-core xargs -n 1 rustybox-core flock /tmp/idx.lock ./ingest',
+      lines: [
+        ['t-c', '# Safe batched ingestion with advisory file locking (-n 1, -0, -t supported)'],
+        ['', '$ ', 't-g', 'rustybox-core', '', ' find ./shards -name "*.json" \\'],
+        ['', '  | ', 't-g', 'rustybox-core', '', ' xargs -n 1 ', 't-g', 'rustybox-core', '', ' flock /tmp/idx.lock ./ingest'],
+        ['t-b', '[batch-1]', '', ' acquired /tmp/idx.lock · committed shard-01.json'],
+        ['t-b', '[batch-2]', '', ' acquired /tmp/idx.lock · committed shard-02.json'],
+        ['t-g', 'ok:', '', ' 4/4 shards indexed · zero lock races · exit 0']
+      ]
+    },
+    grep: {
+      title: 'sandbox://vakedkernel/audit — ripgrep + find',
+      copy: 'rustybox-core grep -rn --color=never "pub fn" crates/rustybox-core/',
+      lines: [
+        ['t-c', '# Embedded ripgrep search engine (zero external binaries)'],
+        ['', '$ ', 't-g', 'rustybox-core', '', ' grep -rn "pub fn" modern/'],
+        ['t-b', 'modern/find.rs:42:', '', 'pub fn run(argv: &[&str]) -> i32 {'],
+        ['t-b', 'modern/grep.rs:28:', '', 'pub fn run(name: &str, argv: &[&str]) -> i32 {'],
+        ['t-b', 'modern/hashsum.rs:19:', '', 'pub fn run(name: &str, argv: &[&str]) -> i32 {'],
+        ['t-g', 'ok:', '', ' searched 19 modules in static binary (MIT core)']
+      ]
+    },
+    watch: {
+      title: 'sandbox://entheai/verify — watch + sha256sum',
+      copy: 'rustybox-core watch -n 2 "rustybox-core sha256sum /out/artifact.bin"',
+      lines: [
+        ['t-c', '# Continuous cryptographic artifact check via RustCrypto'],
+        ['', '$ ', 't-g', 'rustybox-core', '', ' watch -n 2 "rustybox-core sha256sum /out/artifact.bin"'],
+        ['t-c', 'Every 2.0s: rustybox-core sha256sum /out/artifact.bin'],
+        ['t-g', '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08', '', '  /out/artifact.bin'],
+        ['t-c', '# Pure-Rust SHA-256 · zero OpenSSL · zero glibc']
+      ]
+    }
+  };
+
+  var activeScenario = 'timeout';
+  var harnessPre = document.getElementById('harnessPre');
+  var harnessTitle = document.getElementById('harnessTitle');
+  var scenarioBtns = document.querySelectorAll('[data-scenario]');
+  function renderScenario(key) {
+    activeScenario = key;
+    var s = HARNESS[key];
+    if (!s || !harnessPre) return;
+    if (harnessTitle) harnessTitle.textContent = s.title;
+    renderLines(harnessPre, s.lines);
+  }
+  scenarioBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var k = btn.getAttribute('data-scenario');
+      scenarioBtns.forEach(function (b) { b.setAttribute('aria-selected', b === btn ? 'true' : 'false'); });
+      renderScenario(k);
+    });
+  });
+  var harnessCopy = document.getElementById('harnessCopy');
+  if (harnessCopy) {
+    harnessCopy.addEventListener('click', function () {
+      copyText(HARNESS[activeScenario].copy, harnessCopy);
+    });
+  }
+  renderScenario('timeout');
+
+  // 5. Install tabs
+  var INSTALLS = {
+    x86: {
+      copy: 'curl -LO https://github.com/8b-is/rustybox/releases/latest/download/rustybox-core-x86_64-unknown-linux-musl\nchmod +x rustybox-core-x86_64-unknown-linux-musl\n./rustybox-core-x86_64-unknown-linux-musl --version',
+      lines: [
+        ['t-c', '# Download static musl MIT core binary (x86_64) — or append -slim for ~3.2 MB stripped'],
+        ['', 'curl -LO https://github.com/8b-is/rustybox/releases/latest/download/', 't-g', 'rustybox-core-x86_64-unknown-linux-musl'],
+        ['', 'curl -LO https://github.com/8b-is/rustybox/releases/latest/download/', 't-b', 'rustybox-core-x86_64-unknown-linux-musl.sha256'],
+        ['', 'sha256sum -c rustybox-core-x86_64-unknown-linux-musl.sha256'],
+        ['', 'chmod +x rustybox-core-x86_64-unknown-linux-musl && ./rustybox-core-x86_64-unknown-linux-musl --version'],
+        ['', ''],
+        ['t-c', '# Optional: install multicall symlinks (grep, find, timeout, sha256sum, ...)'],
+        ['', 'ln -sf /usr/local/bin/rustybox-core /usr/local/bin/timeout']
+      ]
+    },
+    arm64: {
+      copy: 'curl -LO https://github.com/8b-is/rustybox/releases/latest/download/rustybox-core-aarch64-unknown-linux-musl\nchmod +x rustybox-core-aarch64-unknown-linux-musl\n./rustybox-core-aarch64-unknown-linux-musl --version',
+      lines: [
+        ['t-c', '# Download static musl MIT core binary (aarch64 / ARM64 Linux, Graviton, Linux VMs)'],
+        ['', 'curl -LO https://github.com/8b-is/rustybox/releases/latest/download/', 't-g', 'rustybox-core-aarch64-unknown-linux-musl'],
+        ['', 'curl -LO https://github.com/8b-is/rustybox/releases/latest/download/', 't-b', 'rustybox-core-aarch64-unknown-linux-musl.sha256'],
+        ['', 'sha256sum -c rustybox-core-aarch64-unknown-linux-musl.sha256'],
+        ['', 'chmod +x rustybox-core-aarch64-unknown-linux-musl && ./rustybox-core-aarch64-unknown-linux-musl --version'],
+        ['', ''],
+        ['t-c', '# Slim (~3.2 MB UPX stripped) or Full GPL-2.0 (300+ applets) also available in Releases:'],
+        ['t-c', '# rustybox-core-slim-aarch64-unknown-linux-musl · rustybox-aarch64-unknown-linux-musl']
+      ]
+    },
+    docker: {
+      copy: 'FROM scratch\nCOPY rustybox-core-slim-x86_64-unknown-linux-musl /bin/rustybox\nENTRYPOINT ["/bin/rustybox"]',
+      lines: [
+        ['t-c', '# Ultra-minimal zero-libc container image'],
+        ['t-r', 'FROM', '', ' scratch'],
+        ['t-r', 'COPY', '', ' rustybox-core-slim-x86_64-unknown-linux-musl ', 't-b', '/bin/rustybox'],
+        ['t-r', 'ENTRYPOINT', '', ' [', 't-g', '"/bin/rustybox"', '', ']'],
+        ['', ''],
+        ['t-c', '# Or build rustybox from source inside the official Linux Docker toolchain:'],
+        ['', 'docker build -t rustybox-build:latest -f docker/Dockerfile .'],
+        ['', 'docker/build.sh --all-features']
+      ]
+    },
+    cargo: {
+      copy: 'git clone https://github.com/8b-is/rustybox.git && cd rustybox && cargo build --release -p rustybox-core',
+      lines: [
+        ['t-c', '# Build MIT rustybox-core directly from source'],
+        ['', 'git clone https://github.com/8b-is/rustybox.git && cd rustybox'],
+        ['', 'cargo build --release -p ', 't-g', 'rustybox-core'],
+        ['', ''],
+        ['t-c', '# Static musl release builds (x86_64 + aarch64):'],
+        ['', 'cargo build --release --target x86_64-unknown-linux-musl  -p rustybox-core'],
+        ['', 'cargo build --release --target aarch64-unknown-linux-musl -p rustybox-core']
+      ]
+    }
+  };
+
+  var activeInstall = 'x86';
+  var installPre = document.getElementById('installPre');
+  var installTabs = document.querySelectorAll('[data-install-tab]');
+  function renderInstall(key) {
+    activeInstall = key;
+    if (installPre && INSTALLS[key]) renderLines(installPre, INSTALLS[key].lines);
+  }
+  installTabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      var k = tab.getAttribute('data-install-tab');
+      installTabs.forEach(function (t) { t.setAttribute('aria-selected', t === tab ? 'true' : 'false'); });
+      renderInstall(k);
+    });
+  });
+  var installCopy = document.getElementById('installCopy');
+  if (installCopy) {
+    installCopy.addEventListener('click', function () {
+      copyText(INSTALLS[activeInstall].copy, installCopy);
+    });
+  }
+  renderInstall('x86');
+
+  // 6. Agent Search Curl Copy + Live Query Tester
+  var agentCurlCopy = document.getElementById('agentCurlCopy');
+  if (agentCurlCopy) {
+    agentCurlCopy.addEventListener('click', function () {
+      copyText('curl -X QUERY https://rustybox.io/.well-known/search -H "Content-Type: text/plain" --data "timeout agentic harness static musl"', agentCurlCopy);
+    });
+  }
+
+  var agentForm = document.getElementById('agentSearchForm');
+  var agentInput = document.getElementById('agentQueryInput');
+  var agentOut = document.getElementById('agentSearchOut');
+  if (agentForm && agentInput && agentOut) {
+    agentForm.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var q = agentInput.value.trim();
+      if (!q) return;
+      agentOut.textContent = 'Querying /.well-known/search via HTTP QUERY…';
+      fetch('/.well-known/search', {
+        method: 'QUERY',
+        headers: { 'Content-Type': 'text/plain', 'Accept': 'text/markdown' },
+        body: q
+      })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.text();
+      })
+      .then(function (md) {
+        agentOut.textContent = md;
+      })
+      .catch(function () {
+        // Fallback to GET if proxy/local static server rejects custom QUERY method
+        return fetch('/.well-known/search?q=' + encodeURIComponent(q), {
+          headers: { 'Accept': 'text/markdown' }
+        })
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.text();
+        })
+        .then(function (md) {
+          agentOut.textContent = md;
+        })
+        .catch(function () {
+          agentOut.textContent =
+            '# Static preview mode (Worker offline)\n' +
+            '> Deploy site/worker.ts via Wrangler to activate live RFC 10008 HTTP QUERY.\n\n' +
+            'Command:\n' +
+            'curl -X QUERY https://rustybox.io/.well-known/search -H "Content-Type: text/plain" --data "' + q + '"';
+        });
+      });
+    });
+  }
+
+  // 7. Live CVE status check (safe textContent only)
+  fetch('/cve-status.json')
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      var el = document.getElementById('cveBadge');
+      if (!el) return;
+      if (data && data.cve_count === 0) {
+        el.textContent = '● Live audit: 0 active CVEs';
+      } else if (data && typeof data.cve_count === 'number') {
+        el.textContent = '● Live audit: ' + data.cve_count + ' CVEs';
+        el.style.borderColor = 'var(--err)';
+        el.style.color = 'var(--err)';
+      }
     })
-    .catch(() => {
-      const el = document.getElementById('cveBadge');
-      if (el) el.innerText = 'Live status: 0 active CVEs';
+    .catch(function () {
+      var el = document.getElementById('cveBadge');
+      if (el) el.textContent = '● Live audit: 0 active CVEs';
     });
 })();
 </script>

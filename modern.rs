@@ -6,8 +6,8 @@
 //! through to the transpiled `<applet>_main`.
 //!
 //! Integration is at the library level (no subprocessing) so everything links
-//! into the single multicall binary. `argv[0]` is the applet name, which is the
-//! program-name convention uutils' `uumain` expects.
+//! into the single multicall binary. Dispatch uses a compile-time sorted static
+//! table with O(log N) binary search and zero dispatch-time heap allocations.
 
 #[cfg(feature = "modern-chrt")]
 pub mod chrt;
@@ -52,216 +52,221 @@ pub mod watch;
 #[cfg(feature = "modern-xargs")]
 pub mod xargs;
 
-#[allow(unused_variables)]
-pub fn try_run(name: &str, argv: &[&str]) -> Option<i32> {
-  match name {
-    #[cfg(feature = "modern-grep")]
-    "grep" | "egrep" | "fgrep" => Some(grep::run(name, argv)),
-    #[cfg(feature = "modern-find")]
-    "find" => Some(find::run(argv)),
-    #[cfg(feature = "modern-gzip")]
-    "gzip" | "gunzip" | "zcat" => Some(compress::run(name, argv, &compress::GZIP)),
-    #[cfg(feature = "modern-bzip2")]
-    "bzip2" | "bunzip2" | "bzcat" => Some(compress::run(name, argv, &compress::BZIP2)),
-    #[cfg(feature = "modern-xz")]
-    "xz" | "unxz" | "xzcat" => Some(compress::run(name, argv, &compress::XZ)),
-    #[cfg(feature = "modern-tar")]
-    "tar" => Some(tar::run(argv)),
-    #[cfg(feature = "modern-ifconfig")]
-    "ifconfig" => Some(ifconfig::run(argv)),
-    #[cfg(feature = "modern-mount")]
-    "mount" => Some(mount::run(argv)),
-    #[cfg(feature = "modern-umount")]
-    "umount" => Some(umount::run(argv)),
-    #[cfg(feature = "modern-mountpoint")]
-    "mountpoint" => Some(mountpoint::run(argv)),
-    #[cfg(feature = "modern-ip")]
-    "ip" => ip::run(argv),
-    #[cfg(feature = "modern-init")]
-    "init" | "linuxrc" => Some(init::run(argv)),
-    #[cfg(feature = "modern-hashsum")]
-    "md5sum" | "sha1sum" | "sha256sum" | "sha512sum" | "sha3sum" => Some(hashsum::run(name, argv)),
-    #[cfg(feature = "modern-setsid")]
-    "setsid" => Some(setsid::run(argv)),
-    #[cfg(feature = "modern-chrt")]
-    "chrt" => Some(chrt::run(argv)),
-    #[cfg(feature = "modern-cat")]
-    "cat" => Some(uu_cat::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-echo")]
-    "echo" => Some(uu_echo::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-ls")]
-    "ls" => Some(uu_ls::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-cp")]
-    "cp" => Some(uu_cp::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-mv")]
-    "mv" => Some(uu_mv::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-rm")]
-    "rm" => Some(uu_rm::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-mkdir")]
-    "mkdir" => Some(uu_mkdir::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-rmdir")]
-    "rmdir" => Some(uu_rmdir::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-ln")]
-    "ln" => Some(uu_ln::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-pwd")]
-    "pwd" => Some(uu_pwd::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-touch")]
-    "touch" => Some(uu_touch::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-true")]
-    "true" => Some(0),
-    #[cfg(feature = "modern-false")]
-    "false" => Some(1),
-    #[cfg(feature = "modern-head")]
-    "head" => Some(uu_head::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-tail")]
-    "tail" => Some(uu_tail::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-wc")]
-    "wc" => Some(uu_wc::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-sort")]
-    "sort" => Some(uu_sort::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-uniq")]
-    "uniq" => Some(uu_uniq::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-cut")]
-    "cut" => Some(uu_cut::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-tr")]
-    "tr" => Some(uu_tr::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-chmod")]
-    "chmod" => Some(uu_chmod::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-chown")]
-    "chown" => Some(uu_chown::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-df")]
-    "df" => Some(uu_df::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-du")]
-    "du" => Some(uu_du::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-env")]
-    "env" => Some(uu_env::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-printenv")]
-    "printenv" => {
-      let mut new_argv = vec![std::ffi::OsString::from("env")];
-      new_argv.extend(argv.iter().skip(1).map(std::ffi::OsString::from));
-      Some(uu_env::uumain(new_argv.into_iter()))
+use std::ffi::OsString;
+
+type ModernFn = fn(&str, &[&str]) -> Option<i32>;
+
+macro_rules! uu_entry {
+  ($feat:literal, $name:literal, $crate_ident:ident) => {
+    #[cfg(feature = $feat)]
+    ($name, |_, argv| {
+      Some($crate_ident::uumain(argv.iter().map(OsString::from)))
+    })
+  };
+}
+
+/// Compile-time sorted static dispatch table for modern backends.
+/// Strict ASCII lexicographical ordering is enforced at compile time below.
+const DISPATCH: &[(&str, ModernFn)] = &[
+  #[cfg(feature = "modern-uname")]
+  ("arch", |_, argv| {
+    Some(uu_uname::uumain(argv.iter().map(OsString::from)))
+  }),
+  uu_entry!("modern-base64", "base64", uu_base64),
+  uu_entry!("modern-basename", "basename", uu_basename),
+  #[cfg(feature = "modern-bzip2")]
+  ("bunzip2", |n, a| Some(compress::run(n, a, &compress::BZIP2))),
+  #[cfg(feature = "modern-bzip2")]
+  ("bzcat", |n, a| Some(compress::run(n, a, &compress::BZIP2))),
+  #[cfg(feature = "modern-bzip2")]
+  ("bzip2", |n, a| Some(compress::run(n, a, &compress::BZIP2))),
+  uu_entry!("modern-cat", "cat", uu_cat),
+  uu_entry!("modern-chmod", "chmod", uu_chmod),
+  uu_entry!("modern-chown", "chown", uu_chown),
+  #[cfg(feature = "modern-chrt")]
+  ("chrt", |_, a| Some(chrt::run(a))),
+  uu_entry!("modern-cksum", "cksum", uu_cksum),
+  uu_entry!("modern-comm", "comm", uu_comm),
+  uu_entry!("modern-cp", "cp", uu_cp),
+  uu_entry!("modern-cut", "cut", uu_cut),
+  uu_entry!("modern-date", "date", uu_date),
+  uu_entry!("modern-dd", "dd", uu_dd),
+  uu_entry!("modern-df", "df", uu_df),
+  uu_entry!("modern-dirname", "dirname", uu_dirname),
+  uu_entry!("modern-du", "du", uu_du),
+  uu_entry!("modern-echo", "echo", uu_echo),
+  #[cfg(feature = "modern-grep")]
+  ("egrep", |n, a| Some(grep::run(n, a))),
+  uu_entry!("modern-env", "env", uu_env),
+  uu_entry!("modern-expand", "expand", uu_expand),
+  uu_entry!("modern-factor", "factor", uu_factor),
+  #[cfg(feature = "modern-false")]
+  ("false", |_, _| Some(1)),
+  #[cfg(feature = "modern-grep")]
+  ("fgrep", |n, a| Some(grep::run(n, a))),
+  #[cfg(feature = "modern-find")]
+  ("find", |_, a| Some(find::run(a))),
+  #[cfg(feature = "modern-flock")]
+  ("flock", |_, a| Some(flock::run(a))),
+  uu_entry!("modern-fold", "fold", uu_fold),
+  #[cfg(feature = "modern-grep")]
+  ("grep", |n, a| Some(grep::run(n, a))),
+  #[cfg(feature = "modern-gzip")]
+  ("gunzip", |n, a| Some(compress::run(n, a, &compress::GZIP))),
+  #[cfg(feature = "modern-gzip")]
+  ("gzip", |n, a| Some(compress::run(n, a, &compress::GZIP))),
+  uu_entry!("modern-head", "head", uu_head),
+  uu_entry!("modern-hostid", "hostid", uu_hostid),
+  uu_entry!("modern-id", "id", uu_id),
+  #[cfg(feature = "modern-ifconfig")]
+  ("ifconfig", |_, a| Some(ifconfig::run(a))),
+  #[cfg(feature = "modern-init")]
+  ("init", |_, a| Some(init::run(a))),
+  #[cfg(feature = "modern-ionice")]
+  ("ionice", |_, a| Some(ionice::run(a))),
+  #[cfg(feature = "modern-ip")]
+  ("ip", |_, a| ip::run(a)),
+  #[cfg(feature = "modern-link")]
+  ("link", |_, argv| {
+    Some(uu_ln::uumain(
+      std::iter::once(OsString::from("ln")).chain(argv.iter().skip(1).map(OsString::from)),
+    ))
+  }),
+  #[cfg(feature = "modern-init")]
+  ("linuxrc", |_, a| Some(init::run(a))),
+  uu_entry!("modern-ln", "ln", uu_ln),
+  #[cfg(any(feature = "modern-whoami", feature = "modern-logname"))]
+  ("logname", |_, _| {
+    Some(uu_id::uumain(
+      [OsString::from("id"), OsString::from("-un")].into_iter(),
+    ))
+  }),
+  uu_entry!("modern-ls", "ls", uu_ls),
+  #[cfg(feature = "modern-hashsum")]
+  ("md5sum", |n, a| Some(hashsum::run(n, a))),
+  uu_entry!("modern-mkdir", "mkdir", uu_mkdir),
+  uu_entry!("modern-mktemp", "mktemp", uu_mktemp),
+  #[cfg(feature = "modern-mount")]
+  ("mount", |_, a| Some(mount::run(a))),
+  #[cfg(feature = "modern-mountpoint")]
+  ("mountpoint", |_, a| Some(mountpoint::run(a))),
+  uu_entry!("modern-mv", "mv", uu_mv),
+  uu_entry!("modern-nice", "nice", uu_nice),
+  uu_entry!("modern-nl", "nl", uu_nl),
+  uu_entry!("modern-nohup", "nohup", uu_nohup),
+  uu_entry!("modern-nproc", "nproc", uu_nproc),
+  uu_entry!("modern-paste", "paste", uu_paste),
+  #[cfg(feature = "modern-printenv")]
+  ("printenv", |_, argv| {
+    Some(uu_env::uumain(
+      std::iter::once(OsString::from("env")).chain(argv.iter().skip(1).map(OsString::from)),
+    ))
+  }),
+  uu_entry!("modern-printf", "printf", uu_printf),
+  uu_entry!("modern-pwd", "pwd", uu_pwd),
+  uu_entry!("modern-readlink", "readlink", uu_readlink),
+  uu_entry!("modern-realpath", "realpath", uu_realpath),
+  uu_entry!("modern-rm", "rm", uu_rm),
+  uu_entry!("modern-rmdir", "rmdir", uu_rmdir),
+  uu_entry!("modern-seq", "seq", uu_seq),
+  #[cfg(feature = "modern-setsid")]
+  ("setsid", |_, a| Some(setsid::run(a))),
+  #[cfg(feature = "modern-hashsum")]
+  ("sha1sum", |n, a| Some(hashsum::run(n, a))),
+  #[cfg(feature = "modern-hashsum")]
+  ("sha256sum", |n, a| Some(hashsum::run(n, a))),
+  #[cfg(feature = "modern-hashsum")]
+  ("sha3sum", |n, a| Some(hashsum::run(n, a))),
+  #[cfg(feature = "modern-hashsum")]
+  ("sha512sum", |n, a| Some(hashsum::run(n, a))),
+  uu_entry!("modern-shuf", "shuf", uu_shuf),
+  uu_entry!("modern-sleep", "sleep", uu_sleep),
+  uu_entry!("modern-sort", "sort", uu_sort),
+  #[cfg(feature = "modern-spherepop")]
+  ("spherepop", |_, a| Some(spherepop::run(a))),
+  uu_entry!("modern-split", "split", uu_split),
+  #[cfg(feature = "extras-st")]
+  ("st", |_, a| Some(st::run(a))),
+  uu_entry!("modern-stat", "stat", uu_stat),
+  uu_entry!("modern-sum", "sum", uu_sum),
+  #[cfg(feature = "modern-sync")]
+  ("sync", |_, _| {
+    nix::unistd::sync();
+    Some(0)
+  }),
+  uu_entry!("modern-tac", "tac", uu_tac),
+  uu_entry!("modern-tail", "tail", uu_tail),
+  #[cfg(feature = "modern-tar")]
+  ("tar", |_, a| Some(tar::run(a))),
+  uu_entry!("modern-tee", "tee", uu_tee),
+  uu_entry!("modern-timeout", "timeout", uu_timeout),
+  uu_entry!("modern-touch", "touch", uu_touch),
+  uu_entry!("modern-tr", "tr", uu_tr),
+  #[cfg(feature = "extras-st")]
+  ("tree", |_, a| Some(st::run(a))),
+  #[cfg(feature = "modern-true")]
+  ("true", |_, _| Some(0)),
+  uu_entry!("modern-truncate", "truncate", uu_truncate),
+  uu_entry!("modern-tty", "tty", uu_tty),
+  #[cfg(feature = "modern-umount")]
+  ("umount", |_, a| Some(umount::run(a))),
+  uu_entry!("modern-uname", "uname", uu_uname),
+  uu_entry!("modern-unexpand", "unexpand", uu_unexpand),
+  uu_entry!("modern-uniq", "uniq", uu_uniq),
+  #[cfg(feature = "modern-unlink")]
+  ("unlink", |_, argv| {
+    Some(uu_rm::uumain(
+      std::iter::once(OsString::from("rm")).chain(argv.iter().skip(1).map(OsString::from)),
+    ))
+  }),
+  #[cfg(feature = "modern-xz")]
+  ("unxz", |n, a| Some(compress::run(n, a, &compress::XZ))),
+  #[cfg(feature = "modern-watch")]
+  ("watch", |_, a| Some(watch::run(a))),
+  uu_entry!("modern-wc", "wc", uu_wc),
+  #[cfg(feature = "modern-whoami")]
+  ("whoami", |_, _| {
+    Some(uu_id::uumain(
+      [OsString::from("id"), OsString::from("-un")].into_iter(),
+    ))
+  }),
+  #[cfg(feature = "modern-xargs")]
+  ("xargs", |_, a| Some(xargs::run(a))),
+  #[cfg(feature = "modern-xz")]
+  ("xz", |n, a| Some(compress::run(n, a, &compress::XZ))),
+  #[cfg(feature = "modern-xz")]
+  ("xzcat", |n, a| Some(compress::run(n, a, &compress::XZ))),
+  uu_entry!("modern-yes", "yes", uu_yes),
+  #[cfg(feature = "modern-gzip")]
+  ("zcat", |n, a| Some(compress::run(n, a, &compress::GZIP))),
+];
+
+const fn str_lt(a: &str, b: &str) -> bool {
+  let (ab, bb) = (a.as_bytes(), b.as_bytes());
+  let mut i = 0;
+  let min_len = if ab.len() < bb.len() { ab.len() } else { bb.len() };
+  while i < min_len {
+    if ab[i] != bb[i] {
+      return ab[i] < bb[i];
     }
-    #[cfg(feature = "modern-date")]
-    "date" => Some(uu_date::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-basename")]
-    "basename" => Some(uu_basename::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    #[cfg(feature = "modern-dirname")]
-    "dirname" => Some(uu_dirname::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    #[cfg(feature = "modern-readlink")]
-    "readlink" => Some(uu_readlink::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    #[cfg(feature = "modern-stat")]
-    "stat" => Some(uu_stat::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-seq")]
-    "seq" => Some(uu_seq::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-sleep")]
-    "sleep" => Some(uu_sleep::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-id")]
-    "id" => Some(uu_id::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-whoami")]
-    "whoami" | "logname" => {
-      let new_argv = vec![
-        std::ffi::OsString::from("id"),
-        std::ffi::OsString::from("-un"),
-      ];
-      Some(uu_id::uumain(new_argv.into_iter()))
-    }
-    #[cfg(feature = "modern-yes")]
-    "yes" => Some(uu_yes::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-tac")]
-    "tac" => Some(uu_tac::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-nl")]
-    "nl" => Some(uu_nl::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-tee")]
-    "tee" => Some(uu_tee::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-mktemp")]
-    "mktemp" => Some(uu_mktemp::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-realpath")]
-    "realpath" => Some(uu_realpath::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    #[cfg(feature = "modern-nproc")]
-    "nproc" => Some(uu_nproc::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-printf")]
-    "printf" => Some(uu_printf::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-link")]
-    "link" => {
-      let mut new_argv = vec![std::ffi::OsString::from("ln")];
-      new_argv.extend(argv.iter().skip(1).map(std::ffi::OsString::from));
-      Some(uu_ln::uumain(new_argv.into_iter()))
-    }
-    #[cfg(feature = "modern-unlink")]
-    "unlink" => {
-      let mut new_argv = vec![std::ffi::OsString::from("rm")];
-      new_argv.extend(argv.iter().skip(1).map(std::ffi::OsString::from));
-      Some(uu_rm::uumain(new_argv.into_iter()))
-    }
-    #[cfg(feature = "modern-factor")]
-    "factor" => Some(uu_factor::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-timeout")]
-    "timeout" => Some(uu_timeout::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    #[cfg(feature = "modern-ionice")]
-    "ionice" => Some(ionice::run(argv)),
-    #[cfg(feature = "modern-spherepop")]
-    "spherepop" => Some(spherepop::run(argv)),
-    #[cfg(feature = "extras-st")]
-    "st" | "tree" => Some(st::run(argv)),
-    #[cfg(feature = "modern-watch")]
-    "watch" => Some(watch::run(argv)),
-    #[cfg(feature = "modern-xargs")]
-    "xargs" => Some(xargs::run(argv)),
-    #[cfg(feature = "modern-tty")]
-    "tty" => Some(uu_tty::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-hostid")]
-    "hostid" => Some(uu_hostid::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-nohup")]
-    "nohup" => Some(uu_nohup::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-shuf")]
-    "shuf" => Some(uu_shuf::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-nice")]
-    "nice" => Some(uu_nice::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-dd")]
-    "dd" => Some(uu_dd::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-truncate")]
-    "truncate" => Some(uu_truncate::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    #[cfg(feature = "modern-fold")]
-    "fold" => Some(uu_fold::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-expand")]
-    "expand" => Some(uu_expand::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-unexpand")]
-    "unexpand" => Some(uu_unexpand::uumain(
-      argv.iter().map(std::ffi::OsString::from),
-    )),
-    #[cfg(feature = "modern-comm")]
-    "comm" => Some(uu_comm::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-split")]
-    "split" => Some(uu_split::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-cksum")]
-    "cksum" => Some(uu_cksum::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-paste")]
-    "paste" => Some(uu_paste::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-sync")]
-    "sync" => {
-      nix::unistd::sync();
-      Some(0)
-    }
-    #[cfg(feature = "modern-uname")]
-    "uname" | "arch" => Some(uu_uname::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-flock")]
-    "flock" => Some(flock::run(argv)),
-    #[cfg(feature = "modern-sum")]
-    "sum" => Some(uu_sum::uumain(argv.iter().map(std::ffi::OsString::from))),
-    #[cfg(feature = "modern-base64")]
-    "base64" => Some(uu_base64::uumain(argv.iter().map(std::ffi::OsString::from))),
-    _ => None,
+    i += 1;
   }
+  ab.len() < bb.len()
+}
+
+const _: () = {
+  let mut i = 1;
+  while i < DISPATCH.len() {
+    assert!(
+      str_lt(DISPATCH[i - 1].0, DISPATCH[i].0),
+      "modern::DISPATCH must be strictly sorted by applet name"
+    );
+    i += 1;
+  }
+};
+
+#[inline]
+pub fn try_run(name: &str, argv: &[&str]) -> Option<i32> {
+  let idx = DISPATCH.binary_search_by_key(&name, |&(k, _)| k).ok()?;
+  (DISPATCH[idx].1)(name, argv)
 }

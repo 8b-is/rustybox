@@ -1,25 +1,61 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Page not found — rustybox</title>
+<title>404 — Page not found · rustybox</title>
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#070a09" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f5f3" media="(prefers-color-scheme: light)">
+<meta name="agent:endpoint" content="/.well-known/search">
+<link rel="alternate" type="text/markdown" href="/llms.txt">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <style>
-  body {
-    background: #0b0f0d; color: #e8f0ea; min-height: 100vh; margin: 0;
-    display: flex; align-items: center; justify-content: center; text-align: center;
-    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  :root {
+    --bg: #070a09; --panel: #0d1210; --ink: #e8f0eb; --muted: #7d9688;
+    --line: #1b2620; --rust: #ff6b2b; --mint: #2ee6a6;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
-  a { color: #2ee6a6; }
-  h1 { font-weight: 300; font-size: 1.8rem; }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f3f5f3; --panel: #ffffff; --ink: #0a140f; --muted: #506659;
+      --line: #d4dfd8; --rust: #c84710; --mint: #047857;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 24px;
+    background: var(--bg); color: var(--ink);
+    font-family: var(--sans);
+    display: grid; place-items: center;
+  }
+  .box {
+    max-width: 520px; width: 100%;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 32px;
+  }
+  .code { font-family: var(--mono); color: var(--rust); font-size: .85rem; letter-spacing: 1px; }
+  h1 { margin: 10px 0 8px; font-size: 1.7rem; letter-spacing: -.02em; }
+  p { margin: 0 0 22px; color: var(--muted); font-size: .95rem; }
+  .links { display: flex; gap: 12px; flex-wrap: wrap; font-family: var(--mono); font-size: .85rem; }
+  a {
+    color: var(--mint); text-decoration: none;
+    border: 1px solid var(--line); padding: 8px 14px; border-radius: 8px;
+  }
+  a:hover { border-color: var(--rust); color: var(--rust); }
 </style>
 </head>
 <body>
-  <div>
-    <h1>404 — page not found</h1>
-    <p><a href="/">&larr; Back to rustybox</a></p>
-  </div>
+  <main class="box">
+    <div class="code">EXIT 127 · APPLET / ROUTE NOT FOUND</div>
+    <h1>404 — Page not found</h1>
+    <p>The path you requested does not exist on rustybox.io. Jump back to the landing page, inspect the docs, or query the agent search endpoint.</p>
+    <div class="links">
+      <a href="/">&larr; rustybox.io</a>
+      <a href="/docs/">/docs/</a>
+      <a href="/llms.txt">/llms.txt</a>
+    </div>
+  </main>
 </body>
 </html>

@@ -10,6 +10,42 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
+const IO_BUF_SIZE: usize = 64 * 1024;
+
+/// Direct fd-1 writer bypassing `StdoutLock`'s `LineWriter`, which would
+/// otherwise scan binary compressed streams for `0x0a` bytes and flush every
+/// few hundred bytes.
+struct RawStdout;
+
+impl Write for RawStdout {
+  #[inline]
+  fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+    #[cfg(unix)]
+    {
+      loop {
+        let n = unsafe { libc::write(libc::STDOUT_FILENO, buf.as_ptr().cast(), buf.len()) };
+        if n >= 0 {
+          return Ok(n as usize);
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+          continue;
+        }
+        return Err(err);
+      }
+    }
+    #[cfg(not(unix))]
+    {
+      io::stdout().write(buf)
+    }
+  }
+
+  #[inline]
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}
+
 pub struct Codec {
   pub comp: &'static str,   // e.g. "gzip"
   pub decomp: &'static str, // e.g. "gunzip"
@@ -19,6 +55,21 @@ pub struct Codec {
   pub decode: fn(&mut dyn Read, &mut dyn Write) -> io::Result<()>,
 }
 
+/// 64 KiB buffered copy loop (avoids `io::copy`'s 8 KiB stack buffer over
+/// `dyn Read` / `dyn Write`, reducing virtual dispatch and syscall overhead).
+fn copy_64k(src: &mut dyn Read, dst: &mut dyn Write) -> io::Result<()> {
+  let mut buf = vec![0u8; IO_BUF_SIZE];
+  loop {
+    let n = match src.read(&mut buf) {
+      Ok(0) => return Ok(()),
+      Ok(n) => n,
+      Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+      Err(e) => return Err(e),
+    };
+    dst.write_all(&buf[..n])?;
+  }
+}
+
 pub fn run(name: &str, argv: &[&str], c: &Codec) -> i32 {
   let prog = name.rsplit('/').next().unwrap_or(name);
   let mut decompress = prog == c.decomp || prog == c.cat;
@@ -26,7 +77,7 @@ pub fn run(name: &str, argv: &[&str], c: &Codec) -> i32 {
   let mut keep = false;
   let mut force = false;
   let mut level = 6u32;
-  let mut files: Vec<String> = Vec::new();
+  let mut files: Vec<&str> = Vec::new();
 
   for a in argv.iter().skip(1).copied() {
     if a.len() > 1 && a.starts_with('-') && a != "-" {
@@ -56,18 +107,19 @@ pub fn run(name: &str, argv: &[&str], c: &Codec) -> i32 {
       }
       continue;
     }
-    files.push(a.to_string());
+    files.push(a);
   }
 
   if files.is_empty() {
-    let (r, w) = (io::stdin(), io::stdout());
-    let mut rd = r.lock();
-    let mut wr = w.lock();
+    let r = io::stdin();
+    let mut rd = BufReader::with_capacity(IO_BUF_SIZE, r.lock());
+    let mut wr = BufWriter::with_capacity(IO_BUF_SIZE, RawStdout);
     let res = if decompress {
       (c.decode)(&mut rd, &mut wr)
     } else {
       (c.encode)(&mut rd, &mut wr, level)
-    };
+    }
+    .and_then(|()| wr.flush());
     return report(c.comp, "(stdin)", res);
   }
 
@@ -94,17 +146,18 @@ fn process(
   level: u32,
   c: &Codec,
 ) -> io::Result<()> {
-  let mut input = BufReader::new(File::open(f)?);
+  let mut input = BufReader::with_capacity(IO_BUF_SIZE, File::open(f)?);
   if decompress {
     if to_stdout {
-      (c.decode)(&mut input, &mut io::stdout().lock())?;
+      let mut w = BufWriter::with_capacity(IO_BUF_SIZE, RawStdout);
+      (c.decode)(&mut input, &mut w)?;
+      w.flush()?;
     } else {
       let out = f
         .strip_suffix(c.suffix)
-        .ok_or_else(|| err(&format!("{f}: unknown suffix -- ignored")))?
-        .to_string();
-      guard(&out, force)?;
-      let mut w = BufWriter::new(File::create(&out)?);
+        .ok_or_else(|| err(&format!("{f}: unknown suffix -- ignored")))?;
+      guard(out, force)?;
+      let mut w = BufWriter::with_capacity(IO_BUF_SIZE, File::create(out)?);
       (c.decode)(&mut input, &mut w)?;
       w.flush()?;
       if !keep {
@@ -112,11 +165,13 @@ fn process(
       }
     }
   } else if to_stdout {
-    (c.encode)(&mut input, &mut io::stdout().lock(), level)?;
+    let mut w = BufWriter::with_capacity(IO_BUF_SIZE, RawStdout);
+    (c.encode)(&mut input, &mut w, level)?;
+    w.flush()?;
   } else {
     let out = format!("{f}{}", c.suffix);
     guard(&out, force)?;
-    let mut w = BufWriter::new(File::create(&out)?);
+    let mut w = BufWriter::with_capacity(IO_BUF_SIZE, File::create(&out)?);
     (c.encode)(&mut input, &mut w, level)?;
     w.flush()?;
     if !keep {
@@ -161,14 +216,14 @@ pub const GZIP: Codec = Codec {
 #[cfg(feature = "modern-gzip")]
 fn gz_enc(src: &mut dyn Read, dst: &mut dyn Write, level: u32) -> io::Result<()> {
   let mut e = flate2::write::GzEncoder::new(dst, flate2::Compression::new(level));
-  io::copy(src, &mut e)?;
+  copy_64k(src, &mut e)?;
   e.finish()?;
   Ok(())
 }
 #[cfg(feature = "modern-gzip")]
 fn gz_dec(src: &mut dyn Read, dst: &mut dyn Write) -> io::Result<()> {
-  io::copy(&mut flate2::read::GzDecoder::new(src), dst)?;
-  Ok(())
+  let mut d = flate2::read::GzDecoder::new(src);
+  copy_64k(&mut d, dst)
 }
 
 #[cfg(feature = "modern-bzip2")]
@@ -184,14 +239,14 @@ pub const BZIP2: Codec = Codec {
 fn bz_enc(src: &mut dyn Read, dst: &mut dyn Write, level: u32) -> io::Result<()> {
   let lvl = bzip2::Compression::new(level.clamp(1, 9));
   let mut e = bzip2::write::BzEncoder::new(dst, lvl);
-  io::copy(src, &mut e)?;
+  copy_64k(src, &mut e)?;
   e.finish()?;
   Ok(())
 }
 #[cfg(feature = "modern-bzip2")]
 fn bz_dec(src: &mut dyn Read, dst: &mut dyn Write) -> io::Result<()> {
-  io::copy(&mut bzip2::read::BzDecoder::new(src), dst)?;
-  Ok(())
+  let mut d = bzip2::read::BzDecoder::new(src);
+  copy_64k(&mut d, dst)
 }
 
 #[cfg(feature = "modern-xz")]
@@ -206,12 +261,12 @@ pub const XZ: Codec = Codec {
 #[cfg(feature = "modern-xz")]
 fn xz_enc(src: &mut dyn Read, dst: &mut dyn Write, level: u32) -> io::Result<()> {
   let mut e = xz2::write::XzEncoder::new(dst, level.clamp(0, 9));
-  io::copy(src, &mut e)?;
+  copy_64k(src, &mut e)?;
   e.finish()?;
   Ok(())
 }
 #[cfg(feature = "modern-xz")]
 fn xz_dec(src: &mut dyn Read, dst: &mut dyn Write) -> io::Result<()> {
-  io::copy(&mut xz2::read::XzDecoder::new(src), dst)?;
-  Ok(())
+  let mut d = xz2::read::XzDecoder::new(src);
+  copy_64k(&mut d, dst)
 }
