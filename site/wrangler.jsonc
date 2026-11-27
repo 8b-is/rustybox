@@ -8,15 +8,15 @@
   "preview_urls": true,
   "upload_source_maps": true,
 
-  // Custom domains for production deployment
+  // Zone routes for production deployment (safe alongside existing DNS records)
   "routes": [
-    { "pattern": "rustybox.io", "custom_domain": true },
-    { "pattern": "www.rustybox.io", "custom_domain": true }
+    { "pattern": "rustybox.io/*", "zone_name": "rustybox.io" },
+    { "pattern": "www.rustybox.io/*", "zone_name": "rustybox.io" }
   ],
 
   // Static site assets served via Worker for universal security headers,
   // immutable asset caching, and RFC 10008 `/.well-known/search` handling.
-  // Internal files (worker.ts, wrangler.jsonc) are excluded via .assetsignore.
+  // Internal files (worker.ts, wrangler.jsonc, .wrangler) are excluded via .assetsignore.
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
@@ -34,10 +34,6 @@
   //   wrangler rollback
   "version_metadata": {
     "binding": "CF_VERSION_METADATA"
-  },
-
-  "placement": {
-    "mode": "smart"
   },
 
   // Production Observability: both Workers Logs and Traces enabled

@@ -1,5 +1,8 @@
 worker.ts
 wrangler.jsonc
 .assetsignore
+.wrangler
+.wrangler/**
+CNAME
 *.test.ts
 *.test.mjs
